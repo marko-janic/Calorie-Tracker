@@ -41,8 +41,25 @@ jobs:
       - name: Build APK
         # No KCAL_UPLOAD_* variables here, so Gradle signs with the debug key (withReleaseSigning.js).
         # arm64 only: it covers current phones and builds much faster than all four ABIs.
+        # The Gradle plugin portal sometimes answers "not found" for a plugin that exists, and the build
+        # stops within seconds. A failed download is tried again; any other failure is not.
+        # Gradle remembers a missing plugin, so the retries use --refresh-dependencies.
         working-directory: app/android
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+        shell: bash
+        run: |
+          flags=()
+          for attempt in 1 2 3; do
+            if ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon "${flags[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'was not found in any of the following sources|Could not (find|GET|HEAD)|Read timed out|Connection reset|status code 5[0-9]{2}' "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            echo "::warning::Gradle could not download a dependency or plugin (attempt $attempt of 3), trying again"
+            flags=(--refresh-dependencies)
+            sleep 30
+          done
+          exit 1
       - name: Name the APK
         id: apk
         env:
