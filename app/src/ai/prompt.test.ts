@@ -29,7 +29,8 @@ describe('buildPrompt', () => {
 
     expect(prompt).toContain('Reply with exactly one JSON object');
     expect(prompt).toContain('EU food-label convention');
-    expect(prompt).toContain('If a value cannot be estimated, use null');
+    expect(prompt).toContain('Never use null for "protein_g", "carbs_g" or "fat_g"');
+    expect(prompt).toContain('Use null for "fibre_g" only if you genuinely cannot estimate it');
   });
 });
 
