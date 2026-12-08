@@ -126,7 +126,7 @@ Check after changes: Home Assistant and wg-easy keep working, and `docker ps` sh
 
 Workflows (GitHub-hosted runners):
 - `.github/workflows/pr.yml`: version bump check, server tests, app typecheck, lint and tests.
-- `.github/workflows/pr-apk.yml` (pull requests to `main`): a debug-signed test APK, linked in a comment on the pull request. See "Test APK from a pull request" below.
+- `.github/workflows/pr-apk.yml` (pull requests to `main`): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
 - `.github/workflows/release.yml` (push to `main`, manual dispatch): signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<VERSION>` and `latest` → GitHub Release with the APK.
 
 Repository secrets:
@@ -153,7 +153,7 @@ The `GITHUB_TOKEN` covers the GHCR pushes and the release, through the workflow 
 
 ### Test APK from a pull request
 
-`pr-apk.yml` builds an APK on every push to a pull request. It links the APK in a comment on the pull request and in the run summary. On the phone, open the link while logged in to GitHub, allow "Install unknown apps" for the browser once, and install it.
+`pr-apk.yml` builds an APK on every push to a pull request. It links the APK in the run summary. On the phone, open the link while logged in to GitHub, allow "Install unknown apps" for the browser once, and install it.
 
 - The app is called "Kcal PR" and has its own application ID (`cloud.janic.kcal.pr`, switched by `KCAL_APP_VARIANT=pr` in `app/app.config.ts`). It installs next to the release app, keeps its own local data and is paired like a new device.
 - It is signed with the debug key and the workflow uses no secrets, so it can never replace the release app.

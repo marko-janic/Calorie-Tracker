@@ -11,7 +11,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   apk:
@@ -96,12 +95,3 @@ jobs:
             printf '%s\n' 'It installs next to the release app as "Kcal PR" and keeps its own local data. Downloading needs a GitHub login. The file is kept for 14 days.'
           } > "$RUNNER_TEMP/apk-note.md"
           cat "$RUNNER_TEMP/apk-note.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Comment on the pull request
-        # Pull requests from forks get a read-only token and cannot comment.
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >
-          gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}"
-          --edit-last --create-if-none --body-file "$RUNNER_TEMP/apk-note.md"
