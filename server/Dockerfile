@@ -8,7 +8,7 @@ RUN cd app && npm ci
 COPY app/ ./app/
 RUN cd app && npx expo export --platform web --output-dir /out/web
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS server
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS server
 ARG TARGETARCH
 WORKDIR /src
 COPY VERSION ./
