@@ -60,7 +60,7 @@ test('without a key the import screen is unchanged, with a hint and no photos', 
   await app.open('/import');
 
   await expect(page.getByText('Set up AI import')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy prompt', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Choose photos' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
 });
@@ -69,7 +69,7 @@ test('with a key, Ask AI fills the editable preview and the manual flow is colla
   await setUpKey(page);
   const requests = await mockOpenAI(page, (route) => reply(route, AI_ANSWER));
   await app.open('/import');
-  await expect(page.getByRole('button', { name: 'Copy prompt' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copy prompt', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Ask AI' })).toBeDisabled();
 
   await description(page).fill('yogurt with honey and a banana');
@@ -131,7 +131,7 @@ test('an error offers to copy the prompt and drops into the manual flow', async 
   await expect(page.getByText('OpenAI rejected the API key.')).toBeVisible();
   await expect(page.getByText('sk-test-0123456789')).toHaveCount(0);
   await page.getByRole('button', { name: 'Copy prompt instead' }).click();
-  await expect(page.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy prompt', exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('What I ate:\nporridge');
 });
 
