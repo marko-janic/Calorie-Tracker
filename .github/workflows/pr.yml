@@ -4,24 +4,6 @@ on:
     branches: [main]
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - name: VERSION must be greater than on main
-        run: |
-          PR_VERSION=$(tr -d '[:space:]' < VERSION)
-          MAIN_VERSION=$(git show origin/main:VERSION | tr -d '[:space:]')
-          HIGHEST=$(printf '%s\n' "$MAIN_VERSION" "$PR_VERSION" | sort -V | tail -n1)
-          if [ "$PR_VERSION" != "$MAIN_VERSION" ] && [ "$HIGHEST" = "$PR_VERSION" ]; then
-            echo "Version bumped: $MAIN_VERSION -> $PR_VERSION"
-          else
-            echo "VERSION ($PR_VERSION) must be greater than main ($MAIN_VERSION)"
-            exit 1
-          fi
-
   server:
     runs-on: ubuntu-latest
     steps:

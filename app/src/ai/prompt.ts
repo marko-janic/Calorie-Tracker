@@ -22,7 +22,7 @@ Rules:
 5. "portionSize" and "portionUnit" are either both given or both null. If the amount cannot be given in grams or millilitres, set both to null.
 6. "kcal" is energy in kilocalories. "protein_g", "carbs_g", "fat_g" and "fibre_g" are grams.
 7. "carbs_g" follows the EU food-label convention: available carbohydrates WITHOUT dietary fibre. Put fibre only into "fibre_g".
-8. If a value cannot be estimated, use null. Never write 0 for something that contains the nutrient.
+8. Never use null for "protein_g", "carbs_g" or "fat_g". If the food contains none of a macro, write 0. Always give your best estimate. Use null for "fibre_g" only if you genuinely cannot estimate it, and avoid that whenever possible.
 9. Round kcal to whole numbers and grams to one decimal place.
 10. Set "mealType" only if the description says which meal it was (breakfast, lunch, dinner or snack). Otherwise leave it out.
 11. Use "notes" for one short sentence about important assumptions, e.g. "Assumed 1 tbsp olive oil for frying."
