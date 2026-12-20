@@ -1,18 +1,26 @@
 import { generateJSONSchema } from './schema';
 
+export interface PromptOptions {
+  /** Photos are attached to the request: the model identifies the food in them. */
+  withPhotos?: boolean;
+}
+
 /**
  * Build the AI import prompt.
  *
  * Per section 10.3, this is the built-in prompt (not editable in v1).
  * It includes instructions, the JSON Schema, and the user's description.
  */
-export function buildPrompt(description?: string): string {
+export function buildPrompt(description?: string, options: PromptOptions = {}): string {
   const schema = generateJSONSchema();
   const schemaJson = JSON.stringify(schema, null, 2);
+  const task = options.withPhotos
+    ? 'Identify the food and drinks in the attached photos and estimate them. If a description is given under "What I ate" at the end of this message, use it together with the photos, e.g. for amounts and ingredients that are not visible. If a photo shows a nutrition label, use its values. Write "name" and "notes" in English.'
+    : 'Estimate the food and drinks described under "What I ate" at the end of this message.';
 
   return `You estimate nutrition values for a food diary app.
 
-Estimate the food and drinks described under "What I ate" at the end of this message.
+${task}
 
 Rules:
 1. Reply with exactly one JSON object inside a single \`\`\`json code block. No other text.

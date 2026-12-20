@@ -75,6 +75,24 @@ export function extractAIImport(text: string): ExtractionResult {
 }
 
 /**
+ * True if the answer is a valid import with no items, i.e. the AI found no food. The schema requires
+ * at least one item, so this case is told apart from a malformed answer.
+ */
+export function isEmptyAnswer(text: string): boolean {
+  const json = findJSON(text);
+  if (!json) {
+    return false;
+  }
+  try {
+    const parsed: unknown = JSON.parse(json);
+    const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown } | null)?.items;
+    return Array.isArray(items) && items.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Find JSON in text. Per section 10.4:
  * Try fenced code blocks first, then first { to last }
  * Handle bare top-level arrays only when the input starts with '['

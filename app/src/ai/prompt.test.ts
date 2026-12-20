@@ -45,6 +45,16 @@ describe('buildPrompt', () => {
   it('states the both-or-neither rule, which the generated JSON Schema cannot express', () => {
     expect(buildPrompt()).toContain('"portionSize" and "portionUnit" are either both given or both null');
   });
+
+  it('keeps the rules and schema in the photo-aware variant, which identifies the food from the photos', () => {
+    const prompt = buildPrompt('with extra cheese', { withPhotos: true });
+
+    expect(prompt).toContain('Identify the food and drinks in the attached photos');
+    expect(prompt).not.toContain('Estimate the food and drinks described');
+    expect(prompt).toContain('EU food-label convention');
+    expect(prompt).toContain('"schemaVersion"');
+    expect(prompt).toContain('What I ate:\nwith extra cheese');
+  });
 });
 
 describe('generateJSONSchema', () => {

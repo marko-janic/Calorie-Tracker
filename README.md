@@ -15,6 +15,7 @@ A single-user food diary for energy (kcal), protein, carbohydrates, fat and fibr
 3. Operations
 4. Non-interference with Home Assistant and wg-easy
 5. CI/CD secrets and the signing key
+6. AI import with your own API key
 
 ---
 
@@ -185,3 +186,28 @@ It links the APK in the run summary. On the phone, open the link while logged in
 - It is signed with the debug key and the workflow uses no secrets, so it can never replace the release app.
 - It is built for arm64 phones only and kept for 14 days.
 - It uses the API version of the pull request. Against an older server it shows the "server is older" message and works offline only.
+
+---
+
+## 6. AI import with your own API key
+
+Besides the copy/paste flow, **AI import** can call an LLM directly. Add a key for OpenAI, Anthropic or Google Gemini in **Settings → AI import** and the import screen gets an "Ask AI" button that also takes up to 3 photos (camera or gallery). The reply goes through the same validation and editable preview as a pasted answer; nothing is saved until you tap "Save all". Without a key the screen works as before, with a hint that points to the AI settings.
+
+**Privacy**
+
+- The device or browser calls the provider's API directly. The server is not involved: no key, prompt or photo is ever sent to it, and it needs no change.
+- Keys, the active provider, the model choice, the photo compression step and the acknowledgement live only on the device (key prefix `kcal.ai.`): Android SecureStore on Android, `localStorage` in the browser. They are never synced, are not part of the database, and "Disconnect" in Settings does not clear them. Only "Remove key" deletes a key.
+- The browser storage is weaker than Android's secure storage (any script on the site can read it). The AI settings say so, and advise a scoped key with a spend limit that is used for this app only.
+- Prompts, replies and photos are kept in memory only and are dropped after the request. Photos are re-encoded to JPEG (this also handles HEIC) and sent as base64. Only the OS-level temporary file of the image pipeline can outlive that.
+- The key is never logged and is removed from error messages and from the raw reply that is shown after an unparseable answer.
+
+**Behaviour**
+
+- One provider is active at a time, with one key per provider. Without a model of its own the provider follows the app's default model, so updates of the app can improve the results; picking a model (or entering a model ID) pins it until "Reset to app default".
+- Requests time out after 60 seconds, can be cancelled, and are never retried automatically, except once without the JSON parameter when a provider answers 400 to it.
+- Photos: the compression slider in the AI settings (Original, High 2048 px, Medium 1280 px (default), Low 768 px) resizes the long side and sets the JPEG quality. Models known not to read images drop the photos (with a hint). Unknown models get them, and a rejection offers "retry with text only".
+- On the web the Anthropic call carries the `anthropic-dangerous-direct-browser-access` header. CORS preflights of all three providers were checked (December 2026) and are allowed. If a provider blocks the browser request anyway, the app says so and points to the Android app or copy/paste.
+
+**Maintenance:** default models, which models are known to read photos or support structured output, the provider size limits, the photo limit and the timeout are in `app/src/ai/constants.ts`. Check them against the providers' docs from time to time.
+
+**Shipping:** the feature adds the native modules `expo-image-picker` and `expo-image-manipulator` (plus the picker config plugin and its permission strings), so it needs a new APK. The in-app update flow installs it as usual; the web build only needs a redeploy. The visual baselines of the AI import screen change (the hint), so run "Update visual baselines" for the PR.
