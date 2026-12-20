@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Use the tag as version
         run: echo "${{ needs.version.outputs.version }}" > VERSION
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: apk
           path: artifacts/apk
@@ -128,7 +128,7 @@ jobs:
     needs: [version, apk, images]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: apk
       - name: Create GitHub Release
