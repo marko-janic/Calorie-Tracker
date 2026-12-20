@@ -49,6 +49,11 @@ function Migrated({ db, children }: { db: Database; children: ReactNode }) {
   if (!success) {
     return <Loading />;
   }
+  if (process.env.EXPO_PUBLIC_E2E === '1' && Platform.OS === 'web') {
+    // Inlined at build time, so the hook is left out of the production bundle
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('../e2e/hook') as typeof import('../e2e/hook')).installE2EHook(db);
+  }
   return <DatabaseContext.Provider value={db}>{children}</DatabaseContext.Provider>;
 }
 

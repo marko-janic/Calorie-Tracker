@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, IconButton, List, Text, useTheme } from 'react-native-paper';
 import { DatePickerModal } from 'react-native-paper-dates';
 
@@ -125,7 +125,7 @@ export default function DayView() {
         <Button
           mode="contained"
           icon="plus"
-          style={[styles.action, SHOW_SCAN && styles.fullRow]}
+          style={[styles.action, styles.fullRow]}
           onPress={() => router.push({ pathname: '/entry/new', params: { date } })}
         >
           Add entry
@@ -138,23 +138,18 @@ export default function DayView() {
         >
           AI import
         </Button>
-        {SHOW_SCAN ? (
-          <Button
-            mode="contained-tonal"
-            icon="barcode-scan"
-            style={styles.action}
-            onPress={() => router.push({ pathname: '/entry/scan', params: { date } })}
-          >
-            Scan
-          </Button>
-        ) : null}
+        <Button
+          mode="contained-tonal"
+          icon="barcode-scan"
+          style={styles.action}
+          onPress={() => router.push({ pathname: '/entry/scan', params: { date } })}
+        >
+          Scan
+        </Button>
       </View>
     </View>
   );
 }
-
-// Scanning is Android only (B1)
-const SHOW_SCAN = Platform.OS === 'android';
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
