@@ -1,8 +1,7 @@
 # Regenerates the visual test baselines. Run it by hand from the Actions tab on the PR branch.
 # It commits only changed PNGs under app/e2e/ back to that branch and refuses to run on main, so
 # baselines only change through a reviewed pull request.
-# The image version must match the @playwright/test version in app/package.json (1.66.1) and the
-# image in pr.yml. Bump all three together.
+# The image tag is read from @playwright/test in app/package.json, so only that file needs changing.
 name: Update visual baselines
 on:
   workflow_dispatch:
@@ -11,10 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  playwright-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: read
+        run: |
+          version=$(jq -r '.devDependencies["@playwright/test"]' app/package.json)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "@playwright/test must be an exact version, got: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   update:
+    needs: playwright-version
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/playwright:v1.66.1-noble
+    container: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
     defaults:
       run:
         working-directory: app

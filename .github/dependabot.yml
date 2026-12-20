@@ -1,0 +1,55 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 14
+    groups:
+      # Expo SDK packages are pinned to the SDK version. Minor and major bumps (including 0.x
+      # minors like react-native) can break compatibility, so they come as one separate PR.
+      expo-sdk:
+        patterns:
+          - expo
+          - expo-*
+          - "@expo/*"
+          - react
+          - react-dom
+          - react-native
+          - react-native-*
+          - jest-expo
+          - eslint-config-expo
+          - "@types/react"
+        update-types: [minor, major]
+      npm:
+        update-types: [minor, patch]
+  - package-ecosystem: nuget
+    directory: /server
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 14
+    groups:
+      nuget:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directories:
+      - /server
+      - /deploy/caddy
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 14
+    groups:
+      docker:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        update-types: [minor, patch]
