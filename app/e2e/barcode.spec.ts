@@ -8,7 +8,8 @@ const OFF_ANSWER = readFileSync(path.join(__dirname, '..', 'src', 'domain', '__f
 
 test('barcode, scan screen with the typed number', async ({ app, page }) => {
   await app.open('/entry/scan');
-  await expect(page.getByLabel('Barcode number')).toBeVisible();
+  // Paper's label is not an accessible label of the input, and this screen has one text field
+  await expect(page.getByRole('textbox')).toBeVisible();
   await expect(page).toHaveScreenshot('scan.png');
 });
 
@@ -23,7 +24,7 @@ test('barcode, scan result', async ({ app, page }) => {
     })
   );
   await app.open('/entry/scan');
-  await page.getByLabel('Barcode number').fill(CODE);
+  await page.getByRole('textbox').fill(CODE);
   await page.getByRole('button', { name: 'Look up' }).click();
   await expect(page.getByText('Filled in from Open Food Facts', { exact: false })).toBeVisible();
   await expect(page).toHaveScreenshot('scan-result.png');
