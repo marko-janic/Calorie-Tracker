@@ -1,12 +1,18 @@
-# Builds a test APK for every pull request and links it on the pull request.
+# Builds a test APK on request only; GitHub has no manual jobs like GitLab, so there are two triggers:
+#  - Add the "build-apk" label to a pull request. While the label stays, every new push is built too.
+#  - Actions tab > "PR APK" > Run workflow, and pick the branch.
+# The APK is attached to the run as an artifact, the link is in the run summary.
 # Debug-signed, own application ID (see app.config.ts), no secrets: it installs next to the release app.
 name: PR APK
 on:
   pull_request:
     branches: [main]
+    types: [labeled, synchronize]
+  workflow_dispatch:
 
 concurrency:
-  group: pr-apk-${{ github.event.pull_request.number }}
+  # Adding an unrelated label starts this workflow too. It gets its own group, so it cannot cancel a running build.
+  group: pr-apk-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'build-apk' && github.run_id || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -14,6 +20,10 @@ permissions:
 
 jobs:
   apk:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.action == 'labeled' && github.event.label.name == 'build-apk')
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'build-apk'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -62,8 +72,8 @@ jobs:
       - name: Name the APK
         id: apk
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || 'manual' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           shopt -s nullglob
           apks=(app/android/app/build/outputs/apk/release/*.apk)
@@ -88,7 +98,7 @@ jobs:
         env:
           APK_NAME: ${{ steps.apk.outputs.name }}
           APK_URL: ${{ steps.upload.outputs.artifact-url }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           {
             printf 'Test APK for %s (version %s): [%s](%s)\n\n' "${HEAD_SHA:0:7}" "$(tr -d '[:space:]' < VERSION)" "$APK_NAME" "$APK_URL"
