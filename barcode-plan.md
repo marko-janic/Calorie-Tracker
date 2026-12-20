@@ -175,7 +175,7 @@ Tests: response parsing and error classification with stubbed fetch, including t
 
 ### WP4 – Scan screen and form integration
 
-Dependencies: `npx expo install expo-camera`. Add the plugin to `app.config.ts` with a camera permission text and `recordAudioAndroid: false`. Bump `VERSION`.
+Dependencies: `npx expo install expo-camera`. Add the plugin to `app.config.ts` with a camera permission text and `recordAudioAndroid: false`. Do not bump `VERSION`; the release tag sets the version.
 
 Day view `src/app/index.tsx`:
 - A third button, "Scan" (`barcode-scan` icon, `contained-tonal`), next to "Add entry" and "AI import". Android only. It opens `/entry/scan` with the shown `date`.
@@ -213,12 +213,12 @@ Update `plan.md` after you move it to the archive, or fold this file into the ne
 
 ## 5. Order and release
 
-1. WP1 as its own PR with a `VERSION` bump, `ApiVersion` 2 and the raised `MinAppVersion`.
+1. WP1 as its own PR with `ApiVersion` 2 and the raised `MinAppVersion`.
 2. WP2 and WP3 together (pure code and tests, no UI).
 3. WP4 with the `expo-camera` dependency, needing a new APK.
 4. WP5 alongside each PR.
 
-Every PR to `main` must raise `VERSION` (README).
+PRs no longer bump `VERSION`; a release is made by pushing a `vX.Y.Z` tag (README).
 
 ## 6. Risks
 

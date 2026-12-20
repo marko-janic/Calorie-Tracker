@@ -31,7 +31,14 @@ A single-user food diary for energy (kcal), protein, carbohydrates, fat and fibr
 | Web UI served by the local server | `cd app && npx expo export --platform web --output-dir ../server/Kcal.Server/wwwroot`, then `dotnet run --project server/Kcal.Server` and open http://localhost:5080 |
 | API requests | Open `bruno/` in Bruno (see `bruno/README.md`) and use the `local` environment. |
 
-Every pull request to `main` must increase `VERSION` (single SemVer for server, web UI and APK; minor and patch must stay below 100).
+**Versioning:** the version of a release is its Git tag. Merging to `main` builds and publishes nothing, and PRs don't need a version bump. To release, tag the commit on `main` and push the tag (minor and patch must stay below 100):
+
+```powershell
+git tag v0.4.0
+git push origin v0.4.0
+```
+
+`VERSION` in the repo is only what local builds and the PR test APK use; the release workflow overwrites it with the tag before building, so there is no need to keep it in step.
 
 ---
 
@@ -125,9 +132,9 @@ Check after changes: Home Assistant and wg-easy keep working, and `docker ps` sh
 ## 5. CI/CD secrets and the signing key
 
 Workflows (GitHub-hosted runners):
-- `.github/workflows/pr.yml`: version bump check, server tests, app typecheck, lint and tests.
+- `.github/workflows/pr.yml`: server tests, app typecheck, lint and tests.
 - `.github/workflows/pr-apk.yml` (on request: `build-apk` label on a pull request, or manual dispatch): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
-- `.github/workflows/release.yml` (push to `main`, manual dispatch): signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<VERSION>` and `latest` → GitHub Release with the APK.
+- `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): the tag becomes the version → signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
 
 Repository secrets:
 
