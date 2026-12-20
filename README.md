@@ -26,6 +26,7 @@ A single-user food diary for energy (kcal), protein, carbohydrates, fat and fibr
 | Run the server (http://localhost:5080, data in `server/Kcal.Server/.data/`) | `dotnet run --project server/Kcal.Server` |
 | First pairing code (local) | `dotnet run --project server/Kcal.Server -- pair` |
 | App checks | `cd app && npm ci && npm run typecheck && npm run lint && npm test` |
+| Visual tests | They run in CI only. Baselines are generated on Linux, so do not run them on Windows. See "Visual baselines" below. |
 | App on web (Expo dev server, http://localhost:8081) | `cd app && npm run web` |
 | App on Android (Expo Go) | `cd app && npm start`, then connect to `http://<pc-ip>:5080` in Settings. Plain HTTP works in development builds only. |
 | Web UI served by the local server | `cd app && npx expo export --platform web --output-dir ../server/Kcal.Server/wwwroot`, then `dotnet run --project server/Kcal.Server` and open http://localhost:5080 |
@@ -39,6 +40,19 @@ git push origin v0.4.0
 ```
 
 `VERSION` in the repo is only what local builds and the PR test APK use; the release workflow overwrites it with the tag before building, so there is no need to keep it in step.
+
+### Visual baselines
+
+The `visual` job in `pr.yml` shoots the main screens of the web build (4 variants: mobile and desktop, light and dark) with Playwright and compares them with the PNGs in `app/e2e/baselines/`. It runs on pull requests to `main` and on pushes to `main`. A mismatch fails the check; download the `playwright-report` artifact of the run to see expected, actual and diff.
+
+To update the baselines after an intended UI change:
+
+1. Open **Actions → Update visual baselines → Run workflow** and pick the PR branch (it refuses to run on `main`).
+2. The job commits the changed PNGs to that branch. Pull them, look at the images, then let the `visual` check re-run.
+
+The job pushes with the repository secret `BASELINE_PUSH_TOKEN`, a fine-grained PAT with `contents: write` for this repository only (a push with the default token would not re-run the checks).
+
+The Playwright container image (`mcr.microsoft.com/playwright:v<version>-noble`) in both workflows must match the `@playwright/test` version in `app/package.json`. Bump all three together.
 
 ---
 

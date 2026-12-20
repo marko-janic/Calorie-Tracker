@@ -6,6 +6,8 @@
     "start": "expo start",
     "web": "expo start --web",
     "test": "jest",
+    "e2e:build": "node e2e/build.mjs",
+    "test:visual": "npm run e2e:build && playwright test",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate"
@@ -43,6 +45,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
+    "@playwright/test": "1.66.1",
     "@react-native/jest-preset": "^0.88.1",
     "@types/jest": "30.0.0",
     "@types/node": "^26.6.6",

@@ -4,3 +4,8 @@
 
 expo-env.d.ts
 # @end expo-cli
+
+# Visual tests: the E2E web export and the Playwright output
+dist-e2e/
+test-results/
+playwright-report/
