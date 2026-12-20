@@ -34,12 +34,27 @@ jobs:
       - run: npm run lint
       - run: npm test -- --ci
 
-  # The Playwright image version must match the @playwright/test version in app/package.json
-  # (1.66.1), so fonts and rendering stay pinned. Bump both together, and the same image in
-  # update-visual-baselines.yml. A mismatch fails the check; baselines are never updated here.
-  visual:
+  playwright-version:
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/playwright:v1.66.1-noble
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: read
+        run: |
+          version=$(jq -r '.devDependencies["@playwright/test"]' app/package.json)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "@playwright/test must be an exact version, got: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # The Playwright image tag is read from @playwright/test in app/package.json, so fonts and
+  # rendering stay pinned and only that file needs changing. Baselines are never updated here.
+  visual:
+    needs: playwright-version
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
     defaults:
       run:
         working-directory: app
