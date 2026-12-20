@@ -17,7 +17,7 @@ RUN dotnet restore ./server/Kcal.Server/Kcal.Server.csproj -a $TARGETARCH
 COPY server/ ./server/
 RUN dotnet publish ./server/Kcal.Server/Kcal.Server.csproj -c Release -a $TARGETARCH --no-restore -o /out/server
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY --from=server /out/server ./
 COPY --from=web /out/web ./wwwroot
