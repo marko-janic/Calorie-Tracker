@@ -34,7 +34,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-native": "0.88.1",
-    "react-native-get-random-values": "^1.11.0",
+    "react-native-get-random-values": "^2.1.0",
     "react-native-paper": "^5.15.5",
     "react-native-paper-dates": "^0.24.2",
     "react-native-safe-area-context": "~5.11.1",
