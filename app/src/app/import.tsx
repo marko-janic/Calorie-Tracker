@@ -223,13 +223,21 @@ export default function AIImport() {
   };
 
   const ask = async (options: { textOnly?: boolean } = {}) => {
-    const apiKey = settings ? await aiSettings.getApiKey(provider) : null;
-    if (!settings || !apiKey) {
+    // Claimed before the first await, so a second tap can not start another request
+    if (!settings || request.current) {
       return;
     }
     const controller = new AbortController();
     request.current = controller;
     setBusy('ask');
+    const apiKey = await aiSettings.getApiKey(provider).catch(() => null);
+    if (!apiKey || controller.signal.aborted) {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(null);
+      }
+      return;
+    }
     setAiError(null);
     const result = await askAI({
       provider,
@@ -281,14 +289,25 @@ export default function AIImport() {
 
   /** Sends the preview, with the numbers as the user edited them, and the correction back to the AI. */
   const refine = async () => {
-    const apiKey = settings ? await aiSettings.getApiKey(provider) : null;
-    const current = currentAIItems();
-    if (!settings || !apiKey || !current || !items) {
+    if (!settings || request.current) {
       return;
     }
+    const current = currentAIItems();
+    if (!current || !items) {
+      return;
+    }
+    // Claimed before the first await, so a second tap can not start another request
     const controller = new AbortController();
     request.current = controller;
     setBusy('refine');
+    const apiKey = await aiSettings.getApiKey(provider).catch(() => null);
+    if (!apiKey || controller.signal.aborted) {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(null);
+      }
+      return;
+    }
     setRefineError(null);
     const result = await askAI({
       provider,
