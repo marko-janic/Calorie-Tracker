@@ -42,6 +42,7 @@ export default function RootLayout() {
                     <Stack.Screen name="settings/index" options={{ title: 'Settings' }} />
                     <Stack.Screen name="settings/connect" options={{ title: 'Connect to server' }} />
                     <Stack.Screen name="settings/devices" options={{ title: 'Devices' }} />
+                    <Stack.Screen name="settings/ai" options={{ title: 'AI import' }} />
                   </Stack>
                 </SnackbarProvider>
               </SyncProvider>

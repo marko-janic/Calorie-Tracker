@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet } from 'react-native';
 import { Button, Dialog, List, Portal, Text } from 'react-native-paper';
 
+import { PROVIDER_LABELS } from '../../ai/constants';
 import { syncStateFromRows, syncStateQuery } from '../../db/syncStore';
 import { formatTimestamp } from '../../domain/time';
 import { offlineReasonText, statusLine, updateRequiredText } from '../../sync/status';
@@ -11,6 +12,7 @@ import { openAppSettings, syncPlatform } from '../../sync/platform';
 import { useDatabase } from '../../ui/DatabaseProvider';
 import { formatSyncTime } from '../../ui/SyncStatus';
 import { useSyncEngine, useSyncSnapshot } from '../../ui/SyncProvider';
+import { useAISettings } from '../../ui/useAISettings';
 
 const IS_WEB = Platform.OS === 'web';
 
@@ -19,6 +21,7 @@ export default function SettingsScreen() {
   const db = useDatabase();
   const engine = useSyncEngine();
   const snapshot = useSyncSnapshot();
+  const { settings: ai } = useAISettings();
   const { data: rows } = useLiveQuery(syncStateQuery(db));
   const state = syncStateFromRows(rows);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -77,6 +80,17 @@ export default function SettingsScreen() {
             </Button>
           </>
         )}
+      </List.Section>
+
+      <List.Section>
+        <List.Subheader>AI import</List.Subheader>
+        <List.Item
+          title="AI import"
+          description={ai ? `${PROVIDER_LABELS[ai.provider]} · ${ai.hasKey[ai.provider] ? 'key set' : 'no key'}` : undefined}
+          left={(props) => <List.Icon {...props} icon="creation" />}
+          right={(props) => <List.Icon {...props} icon="chevron-right" />}
+          onPress={() => router.push('/settings/ai')}
+        />
       </List.Section>
 
       <List.Section>
