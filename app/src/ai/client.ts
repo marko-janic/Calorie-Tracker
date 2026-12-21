@@ -4,6 +4,7 @@ import { getModelFlags, ModelInfo } from './models';
 import { buildPrompt } from './prompt';
 import { buildGenerateRequest, buildListRequest, HttpRequest, readErrorMessage, readModelList, readReplyText, usesJsonMode } from './providers';
 import { isBrowserOffline, isWeb } from './runtime';
+import type { AIItem } from './schema';
 import type { AIError, AIOutcome, AIPhoto, AskAISuccess, KeyTestSuccess } from './types';
 
 /**
@@ -17,6 +18,8 @@ export interface AskAIParams {
   model: string;
   description: string;
   photos: AIPhoto[];
+  /** Adjusts a first estimate. Always sent as text only: the photos are not kept after the first answer. */
+  refinement?: { items: AIItem[]; instruction: string };
   signal?: AbortSignal;
 }
 
@@ -156,13 +159,17 @@ export function photoLimitProblem(provider: AIProvider, photos: AIPhoto[]): AIEr
 }
 
 export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess>> {
-  const { provider, apiKey, model, signal } = params;
+  const { provider, apiKey, model, signal, refinement } = params;
   const description = params.description.trim();
   const visionKnownMissing = getModelFlags(provider, model).vision === false;
-  const photos = visionKnownMissing ? [] : params.photos;
-  const photosIgnored = visionKnownMissing && params.photos.length > 0;
+  const photos = refinement || visionKnownMissing ? [] : params.photos;
+  const photosIgnored = !refinement && visionKnownMissing && params.photos.length > 0;
 
-  if (!description && photos.length === 0) {
+  if (refinement) {
+    if (!refinement.instruction.trim()) {
+      return fail('noInput', 'Write what the AI should change.');
+    }
+  } else if (!description && photos.length === 0) {
     return fail('noInput', photosIgnored ? 'This model cannot read photos. Add a description.' : 'Add a description or a photo first.');
   }
   const tooLarge = photoLimitProblem(provider, photos);
@@ -170,7 +177,7 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
     return { ok: false, error: tooLarge };
   }
 
-  const prompt = buildPrompt(description || undefined, { withPhotos: photos.length > 0 });
+  const prompt = buildPrompt(description || undefined, { withPhotos: photos.length > 0, refinement });
   const jsonMode = usesJsonMode(provider, model);
   let result = await generate(provider, { apiKey, model, prompt, photos, jsonMode, signal });
   if ('badRequest' in result && jsonMode) {

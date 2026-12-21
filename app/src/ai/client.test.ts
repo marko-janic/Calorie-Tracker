@@ -297,6 +297,36 @@ describe('askAI replies', () => {
   });
 });
 
+describe('refinement', () => {
+  const REFINEMENT = { items: [{ name: 'Salmon', kcal: 640, carbs_g: 0 }], instruction: 'It was much less salmon, about 100 g' };
+
+  it('sends the current estimate and the correction as text only, and returns the corrected items', async () => {
+    fetchMock.mockResolvedValue(openaiReply(JSON.stringify({ schemaVersion: 1, items: [{ name: 'Salmon', kcal: 210 }] })));
+
+    const result = await ask({ description: 'salmon with rice', photos: [PHOTO], refinement: REFINEMENT });
+
+    const content = sent().body.messages[0].content;
+    expect(content).toEqual(expect.any(String));
+    expect(content).toContain('What I ate:\nsalmon with rice');
+    expect(content).toContain('"kcal": 640');
+    expect(content).toContain('Correction from the user:\nIt was much less salmon, about 100 g');
+    expect(result).toMatchObject({ ok: true, value: { items: [expect.objectContaining({ kcal: 210 })], photosIgnored: false } });
+  });
+
+  it('needs a correction', async () => {
+    expect(await ask({ refinement: { ...REFINEMENT, instruction: '  ' } })).toMatchObject({ ok: false, error: { kind: 'noInput' } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('works without a description, e.g. after a photo-only first answer', async () => {
+    fetchMock.mockResolvedValue(openaiReply(GOOD));
+
+    await ask({ description: '', refinement: REFINEMENT });
+
+    expect(sent().body.messages[0].content).toContain('first estimate came from photos that are not attached now');
+  });
+});
+
 describe('listModels', () => {
   it('lists the chat models of OpenAI only', async () => {
     fetchMock.mockResolvedValue(

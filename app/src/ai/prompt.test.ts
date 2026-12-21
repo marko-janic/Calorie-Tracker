@@ -55,6 +55,18 @@ describe('buildPrompt', () => {
     expect(prompt).toContain('"schemaVersion"');
     expect(prompt).toContain('What I ate:\nwith extra cheese');
   });
+
+  it('adds the current estimate and the correction to a refinement, and keeps the rules and schema', () => {
+    const prompt = buildPrompt('salmon with rice', { refinement: { items: [{ name: 'Salmon', kcal: 640 }], instruction: 'much less salmon' } });
+
+    expect(prompt).toContain('Apply the "Correction from the user"');
+    expect(prompt).toContain('Current estimate (the user may have edited the numbers):');
+    expect(prompt).toContain('"name": "Salmon"');
+    expect(prompt).toMatch(/Correction from the user:\nmuch less salmon$/);
+    expect(prompt).toContain('EU food-label convention');
+    expect(prompt).toContain('"schemaVersion"');
+    expect(buildPrompt('salmon')).not.toContain('Correction from the user:');
+  });
 });
 
 describe('generateJSONSchema', () => {

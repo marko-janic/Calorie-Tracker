@@ -14,7 +14,7 @@ import type { AIItem } from '../ai/schema';
 import { aiSettings } from '../ai/settings';
 import type { AIError } from '../ai/types';
 import { createEntries } from '../db/entries';
-import { DEFAULT_PORTION_UNIT, NutrientField, NutrientFields, parseNutrientFields } from '../domain/entryForm';
+import { DEFAULT_PORTION_UNIT, NutrientField, NutrientFields, NutrientValues, parseNutrientFields } from '../domain/entryForm';
 import type { FieldErrors } from '../domain/formParser';
 import { changeEatenDate, getNowLocal, getTodayLocalDate, isLocalDate } from '../domain/time';
 import type { EntryInput, MealType } from '../domain/types';
@@ -58,6 +58,91 @@ function toPreviewItem(item: AIItem, key: number): PreviewItem {
   };
 }
 
+/** The preview item as the AI import schema has it, to send the current numbers back for a refinement. */
+function toAIItem(values: NutrientValues, mealType: MealType | null): AIItem {
+  return {
+    name: values.name,
+    kcal: values.kcal,
+    protein_g: values.proteinG,
+    carbs_g: values.carbsG,
+    fat_g: values.fatG,
+    fibre_g: values.fibreG,
+    portionSize: values.portionSize,
+    portionUnit: values.portionUnit,
+    mealType,
+    notes: values.notes
+  };
+}
+
+interface AIErrorBlockProps {
+  error: AIError;
+  onRetry: () => void;
+  onCopyPrompt: () => void;
+  onResetModel: () => void;
+  /** Only for the first question: edit the description, or retry without the photos. */
+  onEditDescription?: () => void;
+  onRetryTextOnly?: () => void;
+}
+
+/** An error of the AI request, with what the user can do about it. */
+function AIErrorBlock({ error, onRetry, onCopyPrompt, onResetModel, onEditDescription, onRetryTextOnly }: AIErrorBlockProps) {
+  return (
+    <View>
+      <HelperText type="error">{error.message}</HelperText>
+      {error.details?.map((detail) => (
+        <HelperText key={detail} type="error">
+          {detail}
+        </HelperText>
+      ))}
+      {error.rawReply ? (
+        <Card style={styles.item}>
+          <Card.Title title="The AI's reply" titleVariant="labelLarge" />
+          <Card.Content>
+            <Text selectable variant="bodySmall">
+              {error.rawReply}
+            </Text>
+          </Card.Content>
+        </Card>
+      ) : null}
+      <View style={styles.errorActions}>
+        {['unparseable', 'timeout', 'offline', 'provider'].includes(error.kind) ? (
+          <Button mode="contained-tonal" icon="refresh" onPress={onRetry}>
+            Retry
+          </Button>
+        ) : null}
+        {error.kind === 'empty' && onEditDescription ? (
+          <Button mode="contained-tonal" icon="pencil" onPress={onEditDescription}>
+            Edit description
+          </Button>
+        ) : null}
+        {error.kind === 'photoRejected' && onRetryTextOnly ? (
+          <Button mode="contained-tonal" icon="text" onPress={onRetryTextOnly}>
+            Retry with text only
+          </Button>
+        ) : null}
+        {error.kind === 'modelNotFound' ? (
+          <>
+            <Button mode="contained-tonal" icon="restore" onPress={onResetModel}>
+              Reset to default
+            </Button>
+            <Button mode="contained-tonal" icon="menu-down" onPress={() => router.push('/settings/ai')}>
+              Choose another model
+            </Button>
+          </>
+        ) : null}
+        {error.kind === 'badKey' ? (
+          <Button mode="contained-tonal" icon="key" onPress={() => router.push('/settings/ai')}>
+            Open AI settings
+          </Button>
+        ) : null}
+        <Button icon="content-copy" onPress={onCopyPrompt}>
+          Copy prompt instead
+        </Button>
+      </View>
+    </View>
+  );
+}
+
 /** AI import (10.1): ask an AI with your own key, or copy the prompt and paste the answer. Check, edit the preview, save all. */
 export default function AIImport() {
   const { date } = useLocalSearchParams<{ date?: string }>();
@@ -80,8 +165,13 @@ export default function AIImport() {
   // Photos are held in memory only, and dropped once the AI has answered
   const [photos, setPhotos] = useState<AttachedPhoto[]>([]);
   const [picking, setPicking] = useState(false);
-  const [asking, setAsking] = useState(false);
+  // One request at a time: the first question, or the adjustment of the preview
+  const [busy, setBusy] = useState<'ask' | 'refine' | null>(null);
   const [aiError, setAiError] = useState<AIError | null>(null);
+  const [refineText, setRefineText] = useState('');
+  const [refineError, setRefineError] = useState<AIError | null>(null);
+  // The preview before the last adjustment, for Undo
+  const [previousItems, setPreviousItems] = useState<PreviewItem[] | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const request = useRef<AbortController | null>(null);
   const descriptionInput = useRef<{ focus: () => void } | null>(null);
@@ -89,13 +179,17 @@ export default function AIImport() {
   // A request that is still running when the screen closes is stopped
   useEffect(() => () => request.current?.abort(), []);
 
+  const asking = busy === 'ask';
+  const refining = busy === 'refine';
+  const working = busy !== null;
   const provider = settings?.provider ?? 'openai';
   const providerLabel = PROVIDER_LABELS[provider];
   const hasKey = settings?.hasKey[provider] ?? false;
   const modelReadsPhotos = settings ? getModelFlags(provider, settings.model).vision !== false : true;
   const photosIgnored = photos.length > 0 && !modelReadsPhotos;
   const sizeProblem = photoLimitProblem(provider, modelReadsPhotos ? photos : []);
-  const canAsk = !asking && !picking && sizeProblem === null && (description.trim() !== '' || (photos.length > 0 && modelReadsPhotos));
+  const canAsk = !working && !picking && sizeProblem === null && (description.trim() !== '' || (photos.length > 0 && modelReadsPhotos));
+  const canRefine = !working && refineText.trim() !== '' && (items?.length ?? 0) > 0;
 
   const changeDescription = (text: string) => {
     descriptionDraft = text;
@@ -135,7 +229,7 @@ export default function AIImport() {
     }
     const controller = new AbortController();
     request.current = controller;
-    setAsking(true);
+    setBusy('ask');
     setAiError(null);
     const result = await askAI({
       provider,
@@ -149,7 +243,7 @@ export default function AIImport() {
       return;
     }
     request.current = null;
-    setAsking(false);
+    setBusy(null);
     if (!result.ok) {
       // Cancelling is the user's own choice, nothing to report
       setAiError(result.error.kind === 'cancelled' ? null : result.error);
@@ -158,7 +252,82 @@ export default function AIImport() {
     setProblems(null);
     setExtraKeys(result.value.hadExtraKeys);
     setItems(result.value.items.map(toPreviewItem));
+    setPreviousItems(null);
+    setRefineError(null);
     setPhotos([]);
+  };
+
+  /** The preview as AI items, or null (with the problems marked) while a field is invalid. */
+  const currentAIItems = (): AIItem[] | null => {
+    if (!items) {
+      return null;
+    }
+    const current: AIItem[] = [];
+    const checked = items.map((item) => {
+      const result = parseNutrientFields(item.fields);
+      if (!result.ok) {
+        return { ...item, errors: result.errors };
+      }
+      current.push(toAIItem(result.value, item.mealType));
+      return { ...item, errors: {} };
+    });
+    if (current.length < items.length) {
+      setItems(checked);
+      showSnackbar('Fix the marked fields first');
+      return null;
+    }
+    return current;
+  };
+
+  /** Sends the preview, with the numbers as the user edited them, and the correction back to the AI. */
+  const refine = async () => {
+    const apiKey = settings ? await aiSettings.getApiKey(provider) : null;
+    const current = currentAIItems();
+    if (!settings || !apiKey || !current || !items) {
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy('refine');
+    setRefineError(null);
+    const result = await askAI({
+      provider,
+      apiKey,
+      model: settings.model,
+      description,
+      photos: [],
+      refinement: { items: current, instruction: refineText },
+      signal: controller.signal
+    });
+    if (request.current !== controller) {
+      return;
+    }
+    request.current = null;
+    setBusy(null);
+    if (!result.ok) {
+      setRefineError(result.error.kind === 'cancelled' ? null : result.error);
+      return;
+    }
+    setPreviousItems(items);
+    setExtraKeys(result.value.hadExtraKeys);
+    setItems(result.value.items.map(toPreviewItem));
+    setRefineText('');
+  };
+
+  const undoRefinement = () => {
+    setItems(previousItems);
+    setPreviousItems(null);
+    setRefineError(null);
+  };
+
+  const copyRefinementInstead = async () => {
+    const current = currentAIItems();
+    if (!current) {
+      return;
+    }
+    await Clipboard.setStringAsync(buildPrompt(description.trim() || undefined, { refinement: { items: current, instruction: refineText } }));
+    showSnackbar('Prompt copied – paste it into your AI chat, then paste the answer under Manual mode');
+    setManualOpen(true);
   };
 
   const cancel = () => request.current?.abort();
@@ -167,6 +336,7 @@ export default function AIImport() {
     await aiSettings.clearModelOverride(provider);
     await reload();
     setAiError(null);
+    setRefineError(null);
     showSnackbar('Model reset to the app default');
   };
 
@@ -185,6 +355,8 @@ export default function AIImport() {
     setProblems(null);
     setExtraKeys(result.hadExtraKeys);
     setItems(result.items.map(toPreviewItem));
+    setPreviousItems(null);
+    setRefineError(null);
   };
 
   const updateItem = (key: number, patch: Partial<PreviewItem>) =>
@@ -276,10 +448,10 @@ export default function AIImport() {
       {hasKey ? (
         <View>
           <View style={styles.photoButtons}>
-            <Button mode="outlined" icon="camera" onPress={() => void addPhotos('camera')} disabled={picking || asking || photos.length >= MAX_PHOTOS}>
+            <Button mode="outlined" icon="camera" onPress={() => void addPhotos('camera')} disabled={picking || working || photos.length >= MAX_PHOTOS}>
               Take photo
             </Button>
-            <Button mode="outlined" icon="image-multiple" onPress={() => void addPhotos('library')} disabled={picking || asking || photos.length >= MAX_PHOTOS}>
+            <Button mode="outlined" icon="image-multiple" onPress={() => void addPhotos('library')} disabled={picking || working || photos.length >= MAX_PHOTOS}>
               Choose photos
             </Button>
           </View>
@@ -322,59 +494,14 @@ export default function AIImport() {
           )}
 
           {aiError ? (
-            <View>
-              <HelperText type="error">{aiError.message}</HelperText>
-              {aiError.details?.map((detail) => (
-                <HelperText key={detail} type="error">
-                  {detail}
-                </HelperText>
-              ))}
-              {aiError.rawReply ? (
-                <Card style={styles.item}>
-                  <Card.Title title="The AI's reply" titleVariant="labelLarge" />
-                  <Card.Content>
-                    <Text selectable variant="bodySmall">
-                      {aiError.rawReply}
-                    </Text>
-                  </Card.Content>
-                </Card>
-              ) : null}
-              <View style={styles.errorActions}>
-                {['unparseable', 'timeout', 'offline', 'provider'].includes(aiError.kind) ? (
-                  <Button mode="contained-tonal" icon="refresh" onPress={() => void ask()}>
-                    Retry
-                  </Button>
-                ) : null}
-                {aiError.kind === 'empty' ? (
-                  <Button mode="contained-tonal" icon="pencil" onPress={editDescription}>
-                    Edit description
-                  </Button>
-                ) : null}
-                {aiError.kind === 'photoRejected' ? (
-                  <Button mode="contained-tonal" icon="text" onPress={() => void ask({ textOnly: true })} disabled={description.trim() === ''}>
-                    Retry with text only
-                  </Button>
-                ) : null}
-                {aiError.kind === 'modelNotFound' ? (
-                  <>
-                    <Button mode="contained-tonal" icon="restore" onPress={() => void resetModel()}>
-                      Reset to default
-                    </Button>
-                    <Button mode="contained-tonal" icon="menu-down" onPress={() => router.push('/settings/ai')}>
-                      Choose another model
-                    </Button>
-                  </>
-                ) : null}
-                {aiError.kind === 'badKey' ? (
-                  <Button mode="contained-tonal" icon="key" onPress={() => router.push('/settings/ai')}>
-                    Open AI settings
-                  </Button>
-                ) : null}
-                <Button icon="content-copy" onPress={() => void copyPromptInstead()}>
-                  Copy prompt instead
-                </Button>
-              </View>
-            </View>
+            <AIErrorBlock
+              error={aiError}
+              onRetry={() => void ask()}
+              onCopyPrompt={() => void copyPromptInstead()}
+              onResetModel={() => void resetModel()}
+              onEditDescription={editDescription}
+              onRetryTextOnly={description.trim() === '' ? undefined : () => void ask({ textOnly: true })}
+            />
           ) : null}
 
           <List.Accordion title="Manual mode" description="Copy the prompt and paste an answer yourself" expanded={manualOpen} onPress={() => setManualOpen(!manualOpen)}>
@@ -417,7 +544,53 @@ export default function AIImport() {
               </Card.Content>
             </Card>
           ))}
-          <Button mode="contained" onPress={saveAll} disabled={items.length === 0} style={styles.button}>
+          {hasKey ? (
+            <Card style={styles.item}>
+              <Card.Title title="Not right? Ask the AI to adjust it" titleVariant="titleSmall" />
+              <Card.Content>
+                <TextInput
+                  mode="outlined"
+                  theme={INPUT_THEME}
+                  label="What should change?"
+                  placeholder="e.g. That was much less salmon, about 100 g"
+                  value={refineText}
+                  onChangeText={setRefineText}
+                  multiline
+                  editable={!working}
+                />
+                {refining ? (
+                  <View style={styles.asking}>
+                    <ActivityIndicator />
+                    <Text variant="bodyMedium">{`Asking ${providerLabel}…`}</Text>
+                    <Button onPress={cancel}>Cancel</Button>
+                  </View>
+                ) : (
+                  <View style={styles.errorActions}>
+                    <Button mode="contained-tonal" icon="creation" onPress={() => void refine()} disabled={!canRefine} style={styles.button}>
+                      Adjust
+                    </Button>
+                    {previousItems ? (
+                      <Button icon="undo" onPress={undoRefinement} disabled={working} style={styles.button}>
+                        Undo last adjustment
+                      </Button>
+                    ) : null}
+                  </View>
+                )}
+                <HelperText type="info" visible>
+                  Your edits above are sent along. Photos are not sent again.
+                </HelperText>
+                {refineError ? (
+                  <AIErrorBlock
+                    error={refineError}
+                    onRetry={() => void refine()}
+                    onCopyPrompt={() => void copyRefinementInstead()}
+                    onResetModel={() => void resetModel()}
+                  />
+                ) : null}
+              </Card.Content>
+            </Card>
+          ) : null}
+          <Button mode="contained" onPress={saveAll} disabled={items.length === 0 || working} style={styles.button}>
             Save all
           </Button>
         </View>

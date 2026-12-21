@@ -161,3 +161,44 @@ test('a reply without food keeps the photos and offers to edit the description',
   await expect(page.getByRole('button', { name: 'Edit description' })).toBeVisible();
   await expect(page.getByLabel('Remove photo 1')).toBeVisible();
 });
+
+test('a correction is sent with the current numbers and replaces the preview, and Undo brings the old one back', async ({ app, page }) => {
+  await setUpKey(page);
+  const corrected = JSON.stringify({ schemaVersion: 1, items: [{ name: 'Greek yogurt with honey', kcal: 120, protein_g: 7, carbs_g: 14, fat_g: 4 }] });
+  let calls = 0;
+  const requests = await mockOpenAI(page, (route) => reply(route, ++calls === 1 ? AI_ANSWER : corrected));
+  await app.open('/import');
+  await description(page).fill('yogurt with honey and a banana');
+  await page.getByRole('button', { name: 'Ask AI' }).click();
+  await expect(page.getByText('Item 2')).toBeVisible();
+
+  await expect(page.getByRole('button', { name: 'Adjust' })).toBeDisabled();
+  await page.getByLabel('What should change?').fill('There was no banana and only half the yogurt');
+  await page.getByRole('button', { name: 'Adjust' }).click();
+
+  await expect(page.getByText('Item 2')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  const prompt: string = requests[1].messages[0].content;
+  expect(prompt).toContain('"name": "Banana"');
+  expect(prompt).toContain('Correction from the user:\nThere was no banana and only half the yogurt');
+  await page.getByRole('button', { name: 'Undo last adjustment' }).click();
+  await expect(page.getByText('Item 2')).toBeVisible();
+});
+
+test('a failed correction keeps the preview and offers to copy the prompt instead', async ({ app, page }) => {
+  await setUpKey(page);
+  let calls = 0;
+  await mockOpenAI(page, (route) => (++calls === 1 ? reply(route, AI_ANSWER) : fail(route, 429, 'Rate limit reached')));
+  await app.open('/import');
+  await description(page).fill('yogurt with honey and a banana');
+  await page.getByRole('button', { name: 'Ask AI' }).click();
+  await expect(page.getByText('Item 2')).toBeVisible();
+
+  await page.getByLabel('What should change?').fill('less honey');
+  await page.getByRole('button', { name: 'Adjust' }).click();
+
+  await expect(page.getByText(/quota or rate limit/)).toBeVisible();
+  await expect(page.getByText('Item 2')).toBeVisible();
+  await page.getByRole('button', { name: 'Copy prompt instead' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Correction from the user:\nless honey');
+});

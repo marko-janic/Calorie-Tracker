@@ -1,8 +1,10 @@
-import { generateJSONSchema } from './schema';
+import { AIItem, generateJSONSchema } from './schema';
 
 export interface PromptOptions {
   /** Photos are attached to the request: the model identifies the food in them. */
   withPhotos?: boolean;
+  /** The user checked a first estimate and asks for a correction. The photos are not sent again. */
+  refinement?: { items: AIItem[]; instruction: string };
 }
 
 /**
@@ -10,13 +12,28 @@ export interface PromptOptions {
  *
  * Per section 10.3, this is the built-in prompt (not editable in v1).
  * It includes instructions, the JSON Schema, and the user's description.
+ * A refinement adds the current estimate and the user's correction, so one request is enough and
+ * the numbers the user already edited are part of it.
  */
 export function buildPrompt(description?: string, options: PromptOptions = {}): string {
   const schema = generateJSONSchema();
   const schemaJson = JSON.stringify(schema, null, 2);
-  const task = options.withPhotos
-    ? 'Identify the food and drinks in the attached photos and estimate them. If a description is given under "What I ate" at the end of this message, use it together with the photos, e.g. for amounts and ingredients that are not visible. If a photo shows a nutrition label, use its values. Write "name" and "notes" in English.'
-    : 'Estimate the food and drinks described under "What I ate" at the end of this message.';
+  const { refinement } = options;
+  const task = refinement
+    ? 'You already estimated the food and drinks under "What I ate" at the end of this message. The user checked the "Current estimate" and asks for a correction. Apply the "Correction from the user" and change only what it affects: when an amount changes, scale kcal and all macros of that item together, and keep the other items as they are. Reply with the complete corrected list, including the items that did not change. Leave out an item the correction removes, and add an item for food the correction adds. Believe the user over your earlier estimate.'
+    : options.withPhotos
+      ? 'Identify the food and drinks in the attached photos and estimate them. If a description is given under "What I ate" at the end of this message, use it together with the photos, e.g. for amounts and ingredients that are not visible. If a photo shows a nutrition label, use its values. Write "name" and "notes" in English.'
+      : 'Estimate the food and drinks described under "What I ate" at the end of this message.';
+  const refinementSections = refinement
+    ? `
+
+Current estimate (the user may have edited the numbers):
+${JSON.stringify({ schemaVersion: 1, items: refinement.items }, null, 2)}
+
+Correction from the user:
+${refinement.instruction.trim()}`
+    : '';
+  const eaten = description || (refinement ? '(not described in words; the first estimate came from photos that are not attached now)' : '');
 
   return `You estimate nutrition values for a food diary app.
 
@@ -40,5 +57,5 @@ JSON Schema:
 ${schemaJson}
 
 What I ate:
-${description || ''}`;
+${eaten}${refinementSections}`;
 }
