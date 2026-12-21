@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 
 import { AI_ANSWER } from './data';
 import { expect, test } from './fixtures';
@@ -105,6 +105,60 @@ test('a model that cannot read photos ignores them and blocks a photo-only reque
 
   await expect(page.getByText(/cannot read photos, so they will be ignored/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ask AI' })).toBeDisabled();
+});
+
+/** Two clicks in the same task, before React can re-render and disable the button. */
+const doubleTap = (button: Locator) =>
+  button.evaluate((element: HTMLElement) => {
+    element.click();
+    element.click();
+  });
+
+test('tapping Ask AI twice at once sends a single request', async ({ app, page }) => {
+  await setUpKey(page);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const requests = await mockOpenAI(page, async (route) => {
+    await gate;
+    await reply(route, AI_ANSWER);
+  });
+  await app.open('/import');
+  await description(page).fill('yogurt with honey and a banana');
+
+  await doubleTap(page.getByRole('button', { name: 'Ask AI' }));
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  // Gives a wrongly started second request time to reach the network
+  await page.waitForTimeout(300);
+  release();
+
+  await expect(page.getByText('Item 2')).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
+test('tapping Adjust twice at once sends a single request', async ({ app, page }) => {
+  await setUpKey(page);
+  let calls = 0;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const requests = await mockOpenAI(page, async (route) => {
+    if (++calls > 1) {
+      await gate;
+    }
+    await reply(route, AI_ANSWER);
+  });
+  await app.open('/import');
+  await description(page).fill('yogurt with honey and a banana');
+  await page.getByRole('button', { name: 'Ask AI' }).click();
+  await expect(page.getByText('Item 2')).toBeVisible();
+  await page.getByPlaceholder(/much less salmon/).fill('less honey');
+
+  await doubleTap(page.getByRole('button', { name: 'Adjust' }));
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await page.waitForTimeout(300);
+  release();
+
+  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  expect(requests).toHaveLength(2);
 });
 
 test('Cancel stops a running request without an error', async ({ app, page }) => {
