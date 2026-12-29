@@ -44,7 +44,7 @@ git push origin v0.4.0
 
 ### Visual baselines
 
-The `visual` job in `pr.yml` shoots the main screens of the web build (4 variants: mobile and desktop, light and dark) with Playwright and compares them with the PNGs in `app/e2e/baselines/`. It runs on pull requests to `main` and on pushes to `main`. A mismatch fails the check; download the `playwright-report` artifact of the run to see expected, actual and diff.
+The `visual` job in `pr.yml` shoots the main screens of the web build (4 variants: mobile and desktop, light and dark) with Playwright and compares them with the PNGs in `app/e2e/baselines/`. It runs on pull requests to `main`, on pushes to `main` and before a release. A mismatch fails the check; download the `playwright-report` artifact of the run to see expected, actual and diff.
 
 The job also runs functional browser tests that take no screenshots (`app/e2e/import-ai.spec.ts`). They run once, in the `functional` project of `app/playwright.config.ts`, instead of in all 4 variants.
 
@@ -149,9 +149,9 @@ Check after changes: Home Assistant and wg-easy keep working, and `docker ps` sh
 ## 5. CI/CD secrets and the signing key
 
 Workflows (GitHub-hosted runners):
-- `.github/workflows/pr.yml`: server tests, app typecheck, lint and tests.
+- `.github/workflows/pr.yml` ("CI"; pull requests to `main`, pushes to `main`, and before a release): server tests, app typecheck, lint and tests, visual tests.
 - `.github/workflows/pr-apk.yml` (on request, started by hand): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
-- `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): the tag becomes the version → signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
+- `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): all CI checks must pass first; the tag becomes the version → signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
 
 Repository secrets:
 
