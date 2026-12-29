@@ -1,5 +1,5 @@
 import { askAI, listModels, photoLimitProblem, testKey } from './client';
-import { MAX_INPUT_CHARS, MAX_RAW_REPLY_CHARS, MAX_RESPONSE_CHARS } from './constants';
+import { ANTHROPIC_MAX_TOKENS, MAX_RAW_REPLY_CHARS, MAX_RESPONSE_CHARS } from './constants';
 import { isBrowserOffline, isWeb } from './runtime';
 import type { AIPhoto } from './types';
 
@@ -77,7 +77,7 @@ describe('askAI requests', () => {
     expect(content[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QUJD' } });
   });
 
-  it('sends Anthropic max_tokens 4096, images before the text and native structured output for a known model', async () => {
+  it('sends Anthropic the required max_tokens, images before the text and native structured output for a known model', async () => {
     fetchMock.mockResolvedValue(anthropicReply(GOOD));
 
     await ask({ provider: 'anthropic', model: 'claude-haiku-5-5', photos: [PHOTO] });
@@ -86,12 +86,14 @@ describe('askAI requests', () => {
     expect(request.url).toBe('https://api.anthropic.com/v1/messages');
     expect(request.headers['x-api-key']).toBe(KEY);
     expect(request.headers['anthropic-version']).toBeDefined();
-    expect(request.body.max_tokens).toBe(4096);
+    expect(request.body.max_tokens).toBe(ANTHROPIC_MAX_TOKENS);
     expect(request.body.messages[0].content[0]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } });
     expect(request.body.messages[0].content[1].type).toBe('text');
     expect(request.body.output_config.format.type).toBe('json_schema');
     // Anthropic rejects these constraints; Zod checks them afterwards
     expect(JSON.stringify(request.body.output_config)).not.toMatch(/"(minimum|maximum|maxLength|maxItems)"/);
+    // The schema is enforced, so a required item would be made up when there is no food
+    expect(JSON.stringify(request.body.output_config)).not.toContain('"minItems"');
   });
 
   it('uses the prompt only for an Anthropic model that is not known to support structured output', async () => {
@@ -100,7 +102,7 @@ describe('askAI requests', () => {
     await ask({ provider: 'anthropic', model: 'my-custom-model' });
 
     expect(sent().body).not.toHaveProperty('output_config');
-    expect(sent().body.max_tokens).toBe(4096);
+    expect(sent().body.max_tokens).toBe(ANTHROPIC_MAX_TOKENS);
   });
 
   it('adds the Anthropic browser-access header on the web only', async () => {
@@ -163,6 +165,7 @@ describe('the single retry without JSON mode', () => {
 describe('askAI errors', () => {
   const cases: [string, ReturnType<typeof respond>, Parameters<typeof askAI>[0]['provider'], string][] = [
     ['a bad key (401)', respond(401, { error: { message: 'Incorrect API key' } }), 'openai', 'badKey'],
+    ['a missing permission (401)', respond(401, { error: { message: 'Missing scopes: model.request.' } }), 'openai', 'provider'],
     ['a rejected Anthropic key', respond(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }), 'anthropic', 'badKey'],
     ['a Gemini key that is not valid (400)', respond(400, { error: { status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } }), 'gemini', 'badKey'],
     ['a rate limit', respond(429, { error: { message: 'Rate limit reached' } }), 'openai', 'quota'],
@@ -254,12 +257,14 @@ describe('askAI errors', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('refuses a description or correction over the length cap before sending', async () => {
-    const long = 'a'.repeat(MAX_INPUT_CHARS + 1);
+  it('sends a long description and correction in full', async () => {
+    fetchMock.mockResolvedValue(openaiReply(GOOD));
+    const description = `${'a'.repeat(10_000)} end of description`;
+    const instruction = `${'b'.repeat(10_000)} end of correction`;
 
-    expect(await ask({ description: long })).toMatchObject({ ok: false, error: { kind: 'inputTooLong' } });
-    expect(await ask({ refinement: { items: [], instruction: long } })).toMatchObject({ ok: false, error: { kind: 'inputTooLong' } });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await ask({ description, refinement: { items: [], instruction } })).toMatchObject({ ok: true });
+    expect(sent().body.messages[0].content).toContain(description);
+    expect(sent().body.messages[0].content).toContain(instruction);
   });
 
   it('discards a reply that is larger than the cap', async () => {
@@ -450,33 +455,37 @@ describe('listModels', () => {
 });
 
 describe('testKey', () => {
-  it('validates a key by listing the models', async () => {
-    fetchMock.mockResolvedValue(respond(200, { data: [{ id: 'gpt-6-luna' }] }));
+  const MISSING_REQUEST = { error: { message: 'You have insufficient permissions for this operation. Missing scopes: model.request.' } };
 
-    expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({ ok: true, value: { via: 'list' } });
+  it('sends a minimal request to the selected model, then lists the models', async () => {
+    fetchMock.mockResolvedValueOnce(openaiReply('OK')).mockResolvedValueOnce(respond(200, { data: [{ id: 'gpt-6-luna' }] }));
+
+    expect(await testKey('openai', KEY, 'gpt-6-luna')).toEqual({ ok: true, value: { models: [{ id: 'gpt-6-luna', vision: true }] } });
+    expect(sent(0).url).toContain('/chat/completions');
+    expect(sent(0).body.model).toBe('gpt-6-luna');
+    expect(sent(1).url).toContain('/models');
+  });
+
+  it.each([401, 403])('accepts a scoped key that cannot list models (%s)', async (status) => {
+    fetchMock.mockResolvedValueOnce(openaiReply('OK')).mockResolvedValueOnce(respond(status, { error: { message: 'Missing scopes: api.model.read' } }));
+
+    expect(await testKey('openai', KEY, 'gpt-6-luna')).toEqual({ ok: true, value: { models: null } });
+  });
+
+  it.each([401, 403])('says that a key which may not generate lacks a permission, not that it is wrong (%s)', async (status) => {
+    fetchMock.mockResolvedValue(respond(status, MISSING_REQUEST));
+
+    expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({
+      ok: false,
+      error: { kind: 'provider', status, message: expect.stringContaining('"Model capabilities"') }
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to a minimal generation call for a scoped key that cannot list models', async () => {
-    fetchMock
-      .mockResolvedValueOnce(respond(403, { error: { message: 'Missing scopes: model.read' } }))
-      .mockResolvedValueOnce(openaiReply('OK'));
-
-    expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({ ok: true, value: { via: 'generate' } });
-    expect(sent(1).url).toContain('/chat/completions');
-  });
-
-  it('does not fall back when the key itself is rejected', async () => {
+  it('reports a rejected key without listing the models', async () => {
     fetchMock.mockResolvedValue(respond(401, { error: { message: 'Incorrect API key' } }));
 
     expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({ ok: false, error: { kind: 'badKey' } });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not send a billable request when listing fails with a server error', async () => {
-    fetchMock.mockResolvedValue(respond(500, 'broken'));
-
-    expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({ ok: false, error: { kind: 'provider', status: 500 } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

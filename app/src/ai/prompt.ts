@@ -33,6 +33,10 @@ ${JSON.stringify({ schemaVersion: 1, items: refinement.items }, null, 2)}
 Correction from the user:
 ${refinement.instruction.trim()}`
     : '';
+  // Not for a refinement: its photos are not attached any more, so the rule could empty a correct list
+  const noFoodRule = refinement
+    ? ''
+    : '\n13. If neither the description nor an attached photo contains any food or drink, reply with an empty "items" list. Never invent an item.';
   const eaten = description || (refinement ? '(not described in words; the first estimate came from photos that are not attached now)' : '');
 
   return `You estimate nutrition values for a food diary app.
@@ -51,7 +55,7 @@ Rules:
 9. Round kcal to whole numbers and grams to one decimal place.
 10. Set "mealType" only if the description says which meal it was (breakfast, lunch, dinner or snack). Otherwise leave it out.
 11. Use "notes" for one short sentence about important assumptions, e.g. "Assumed 1 tbsp olive oil for frying."
-12. If no amount is given, assume a typical single portion, use it as "portionSize" and say so in "notes".
+12. If no amount is given, assume a typical single portion, use it as "portionSize" and say so in "notes".${noFoodRule}
 
 JSON Schema:
 ${schemaJson}

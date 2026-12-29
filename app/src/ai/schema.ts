@@ -46,9 +46,10 @@ export const AIItemSchema = requirePortionPair(z.object(aiItemShape).strict());
 
 export type AIItem = z.infer<typeof AIItemSchema>;
 
+// The list may be empty: a required item would make the AI invent one when there is no food in the input
 export const AIImportSchema = z.object({
   schemaVersion: z.literal(1),
-  items: z.array(AIItemSchema).min(1).max(50)
+  items: z.array(AIItemSchema).max(50)
 }).strict();
 
 export type AIImport = z.infer<typeof AIImportSchema>;
@@ -56,7 +57,7 @@ export type AIImport = z.infer<typeof AIImportSchema>;
 // Non-strict version for parsing (allows extra keys but validates known fields)
 export const AIImportSchemaForParsing = z.object({
   schemaVersion: z.literal(1),
-  items: z.array(AIItemSchemaBase).min(1).max(50)
+  items: z.array(AIItemSchemaBase).max(50)
 });
 
 /**

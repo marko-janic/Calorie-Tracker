@@ -5,10 +5,10 @@ import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Card, HelperText, IconButton, List, Text, TextInput } from 'react-native-paper';
 
 import { askAI, photoLimitProblem } from '../ai/client';
-import { MAX_INPUT_CHARS, MAX_PHOTOS, PROVIDER_LABELS } from '../ai/constants';
-import { extractAIImport } from '../ai/extract';
+import { DEFAULT_COMPRESSION, MAX_PHOTOS, PROVIDER_LABELS } from '../ai/constants';
+import { extractAIImport, NO_FOOD_MESSAGE } from '../ai/extract';
 import { getModelFlags } from '../ai/models';
-import { AttachedPhoto, formatBytes, pickPhotos, photoBytes, PhotoSource } from '../ai/photos';
+import { formatBytes, photoBytes } from '../ai/photos';
 import { buildPrompt } from '../ai/prompt';
 import type { AIItem } from '../ai/schema';
 import { aiSettings } from '../ai/settings';
@@ -17,7 +17,8 @@ import { createEntries } from '../db/entries';
 import { DEFAULT_PORTION_UNIT, NutrientField, NutrientFields, NutrientValues, parseNutrientFields } from '../domain/entryForm';
 import type { FieldErrors } from '../domain/formParser';
 import { changeEatenDate, getNowLocal, getTodayLocalDate, isLocalDate } from '../domain/time';
-import type { EntryInput, MealType } from '../domain/types';
+import { roundTo1Decimal } from '../domain/totals';
+import { type EntryInput, type MealType, PORTION_SIZE_RANGE } from '../domain/types';
 import { DateTimeChips } from '../ui/DateTimeChips';
 import { useDatabase } from '../ui/DatabaseProvider';
 import { MealTypeChips } from '../ui/MealTypeChips';
@@ -25,9 +26,13 @@ import { NutrientInputs } from '../ui/NutrientInputs';
 import { useSnackbar } from '../ui/SnackbarProvider';
 import { INPUT_THEME } from '../ui/theme';
 import { useAISettings } from '../ui/useAISettings';
+import { useAttachedPhotos } from '../ui/useAttachedPhotos';
 
 /** The description is kept as a draft until the import is saved (10.1). */
 let descriptionDraft = '';
+
+/** The settings say that there is a key, but it is missing or the device could not decrypt it. */
+const KEY_UNREADABLE: AIError = { kind: 'badKey', message: 'The saved key could not be read. Enter it again in the AI settings.' };
 
 interface PreviewItem {
   key: number;
@@ -58,16 +63,22 @@ function toPreviewItem(item: AIItem, key: number): PreviewItem {
   };
 }
 
-/** The preview item as the AI import schema has it, to send the current numbers back for a refinement. */
+/**
+ * The preview item as the AI import schema has it, to send the current numbers back for a refinement.
+ * The schema has no quantity and describes the whole amount eaten, so the quantity is multiplied in.
+ */
 function toAIItem(values: NutrientValues, mealType: MealType | null): AIItem {
+  const { quantity } = values;
+  const grams = (value: number | null) => (value === null || quantity === 1 ? value : roundTo1Decimal(value * quantity));
+  const portionSize = grams(values.portionSize);
   return {
     name: values.name,
-    kcal: values.kcal,
-    protein_g: values.proteinG,
-    carbs_g: values.carbsG,
-    fat_g: values.fatG,
-    fibre_g: values.fibreG,
-    portionSize: values.portionSize,
+    kcal: quantity === 1 ? values.kcal : Math.round(values.kcal * quantity),
+    protein_g: grams(values.proteinG),
+    carbs_g: grams(values.carbsG),
+    fat_g: grams(values.fatG),
+    fibre_g: grams(values.fibreG),
+    portionSize: portionSize === null ? null : Math.max(portionSize, PORTION_SIZE_RANGE.min),
     portionUnit: values.portionUnit,
     mealType,
     notes: values.notes
@@ -82,10 +93,11 @@ interface AIErrorBlockProps {
   /** Only for the first question: edit the description, or retry without the photos. */
   onEditDescription?: () => void;
   onRetryTextOnly?: () => void;
+  onChangeCompression?: () => void;
 }
 
 /** An error of the AI request, with what the user can do about it. */
-function AIErrorBlock({ error, onRetry, onCopyPrompt, onResetModel, onEditDescription, onRetryTextOnly }: AIErrorBlockProps) {
+function AIErrorBlock({ error, onRetry, onCopyPrompt, onResetModel, onEditDescription, onRetryTextOnly, onChangeCompression }: AIErrorBlockProps) {
   const [showDetails, setShowDetails] = useState(false);
   return (
     <View>
@@ -133,6 +145,11 @@ function AIErrorBlock({ error, onRetry, onCopyPrompt, onResetModel, onEditDescri
             Retry with text only
           </Button>
         ) : null}
+        {error.kind === 'photosTooLarge' && onChangeCompression ? (
+          <Button mode="contained-tonal" icon="image-size-select-large" onPress={onChangeCompression}>
+            Open AI settings
+          </Button>
+        ) : null}
         {error.kind === 'modelNotFound' ? (
           <>
             <Button mode="contained-tonal" icon="restore" onPress={onResetModel}>
@@ -175,9 +192,8 @@ export default function AIImport() {
   const [timePicked, setTimePicked] = useState(false);
   const [batchMealType, setBatchMealType] = useState<MealType | null>(null);
 
-  // Photos are held in memory only, and dropped once the AI has answered
-  const [photos, setPhotos] = useState<AttachedPhoto[]>([]);
-  const [picking, setPicking] = useState(false);
+  // Photos are never saved, and dropped once the AI has answered
+  const { photos, preparing, addPhotos, removePhoto, clearPhotos } = useAttachedPhotos(settings?.compression ?? DEFAULT_COMPRESSION);
   // One request at a time: the first question, or the adjustment of the preview
   const [busy, setBusy] = useState<'ask' | 'refine' | null>(null);
   const [aiError, setAiError] = useState<AIError | null>(null);
@@ -201,7 +217,7 @@ export default function AIImport() {
   const modelReadsPhotos = settings ? getModelFlags(provider, settings.model).vision !== false : true;
   const photosIgnored = photos.length > 0 && !modelReadsPhotos;
   const sizeProblem = photoLimitProblem(provider, modelReadsPhotos ? photos : []);
-  const canAsk = !working && !picking && sizeProblem === null && (description.trim() !== '' || (photos.length > 0 && modelReadsPhotos));
+  const canAsk = !working && !preparing && sizeProblem === null && (description.trim() !== '' || (photos.length > 0 && modelReadsPhotos));
   const canRefine = !working && refineText.trim() !== '' && (items?.length ?? 0) > 0;
 
   const changeDescription = (text: string) => {
@@ -219,22 +235,6 @@ export default function AIImport() {
     setManualOpen(true);
   };
 
-  const addPhotos = async (source: PhotoSource) => {
-    if (!settings) {
-      return;
-    }
-    setPicking(true);
-    try {
-      const picked = await pickPhotos(source, settings.compression, photos.length);
-      if (picked.problem) {
-        showSnackbar(picked.problem);
-      }
-      setPhotos((current) => [...current, ...picked.photos].slice(0, MAX_PHOTOS));
-    } finally {
-      setPicking(false);
-    }
-  };
-
   const ask = async (options: { textOnly?: boolean } = {}) => {
     // Claimed before the first await, so a second tap can not start another request
     if (!settings || request.current) {
@@ -250,6 +250,7 @@ export default function AIImport() {
         request.current = null;
         setBusy(null);
       }
+      setAiError(controller.signal.aborted ? null : KEY_UNREADABLE);
       return;
     }
     setAiError(null);
@@ -277,7 +278,7 @@ export default function AIImport() {
     setItems(result.value.items.map(toPreviewItem));
     setPreviousItems(null);
     setRefineError(null);
-    setPhotos([]);
+    clearPhotos();
   };
 
   /** The preview as AI items, or null (with the problems marked) while a field is invalid. */
@@ -322,6 +323,7 @@ export default function AIImport() {
         request.current = null;
         setBusy(null);
       }
+      setRefineError(controller.signal.aborted ? null : KEY_UNREADABLE);
       return;
     }
     setRefineError(null);
@@ -376,6 +378,12 @@ export default function AIImport() {
     showSnackbar('Model reset to the app default');
   };
 
+  /** This screen stays open below the settings, so the photos are encoded again when the user comes back. */
+  const changeCompression = () => {
+    setAiError(null);
+    router.push('/settings/ai');
+  };
+
   const editDescription = () => {
     setAiError(null);
     descriptionInput.current?.focus();
@@ -385,6 +393,11 @@ export default function AIImport() {
     const result = extractAIImport(answer);
     if (!result.success) {
       setProblems({ error: result.error, details: result.details ?? [] });
+      setItems(null);
+      return;
+    }
+    if (result.items.length === 0) {
+      setProblems({ error: NO_FOOD_MESSAGE, details: [] });
       setItems(null);
       return;
     }
@@ -443,7 +456,7 @@ export default function AIImport() {
         numberOfLines={8}
         style={styles.answer}
       />
-      <Button mode="contained" onPress={check} disabled={answer.trim() === ''} style={styles.button}>
+      <Button mode="contained" onPress={check} disabled={working || answer.trim() === ''} style={styles.button}>
         Check
       </Button>
       {problems ? (
@@ -478,22 +491,20 @@ export default function AIImport() {
         label="What did you eat?"
         value={description}
         onChangeText={changeDescription}
-        maxLength={MAX_INPUT_CHARS}
         multiline
       />
-      <HelperText type="info" style={styles.counter}>{`${description.length}/${MAX_INPUT_CHARS}`}</HelperText>
 
       {hasKey ? (
         <View>
           <View style={styles.photoButtons}>
-            <Button mode="outlined" icon="camera" onPress={() => void addPhotos('camera')} disabled={picking || working || photos.length >= MAX_PHOTOS}>
+            <Button mode="outlined" icon="camera" onPress={() => void addPhotos('camera')} disabled={preparing || working || photos.length >= MAX_PHOTOS}>
               Take photo
             </Button>
-            <Button mode="outlined" icon="image-multiple" onPress={() => void addPhotos('library')} disabled={picking || working || photos.length >= MAX_PHOTOS}>
+            <Button mode="outlined" icon="image-multiple" onPress={() => void addPhotos('library')} disabled={preparing || working || photos.length >= MAX_PHOTOS}>
               Choose photos
             </Button>
           </View>
-          {picking ? <ActivityIndicator style={styles.spinner} /> : null}
+          {preparing ? <ActivityIndicator style={styles.spinner} /> : null}
           {photos.length > 0 ? (
             <View style={styles.photoStrip}>
               {photos.map((photo, index) => (
@@ -505,7 +516,7 @@ export default function AIImport() {
                     mode="contained"
                     style={styles.removePhoto}
                     accessibilityLabel={`Remove photo ${index + 1}`}
-                    onPress={() => setPhotos((current) => current.filter((other) => other.id !== photo.id))}
+                    onPress={() => removePhoto(photo.id)}
                   />
                   <Text variant="labelSmall" style={styles.photoSize}>
                     {`~${formatBytes(photoBytes(photo))}`}
@@ -517,7 +528,14 @@ export default function AIImport() {
           {photosIgnored ? (
             <HelperText type="info">{`${settings.model} cannot read photos, so they will be ignored. Add a description or choose another model in the AI settings.`}</HelperText>
           ) : null}
-          {sizeProblem ? <HelperText type="error">{sizeProblem.message}</HelperText> : null}
+          {sizeProblem && !preparing ? (
+            <View>
+              <HelperText type="error">{sizeProblem.message}</HelperText>
+              <Button compact icon="image-size-select-large" onPress={changeCompression} style={styles.detailsToggle}>
+                Open AI settings
+              </Button>
+            </View>
+          ) : null}
 
           {asking ? (
             <View style={styles.asking}>
@@ -539,6 +557,7 @@ export default function AIImport() {
               onResetModel={() => void resetModel()}
               onEditDescription={editDescription}
               onRetryTextOnly={description.trim() === '' ? undefined : () => void ask({ textOnly: true })}
+              onChangeCompression={changeCompression}
             />
           ) : null}
 
@@ -569,6 +588,7 @@ export default function AIImport() {
                   <IconButton
                     icon="close"
                     accessibilityLabel="Remove item"
+                    disabled={working}
                     onPress={() => setItems(items.filter((other) => other.key !== item.key))}
                   />
                 )}
@@ -577,6 +597,8 @@ export default function AIImport() {
                 <NutrientInputs
                   fields={item.fields}
                   errors={item.errors}
+                  // The reply replaces the preview, so an edit made while waiting would be lost
+                  disabled={working}
                   onChange={(field, value) => updateItem(item.key, { fields: { ...item.fields, [field]: value } })}
                 />
               </Card.Content>
@@ -593,11 +615,9 @@ export default function AIImport() {
                   placeholder="e.g. That was much less salmon, about 100 g"
                   value={refineText}
                   onChangeText={setRefineText}
-                  maxLength={MAX_INPUT_CHARS}
                   multiline
                   editable={!working}
                 />
-                <HelperText type="info" style={styles.counter}>{`${refineText.length}/${MAX_INPUT_CHARS}`}</HelperText>
                 {refining ? (
                   <View style={styles.asking}>
                     <ActivityIndicator />
@@ -642,7 +662,6 @@ export default function AIImport() {
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 48 },
   button: { marginVertical: 12 },
-  counter: { textAlign: 'right' },
   answer: { minHeight: 140 },
   label: { marginTop: 8, marginBottom: 4 },
   item: { marginBottom: 12 },

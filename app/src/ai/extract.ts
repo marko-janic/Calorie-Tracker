@@ -1,8 +1,12 @@
 import { AIImportSchemaForParsing, AIItem } from './schema';
 import { ZodError } from 'zod';
 
+/** Shown when the answer is valid but its list is empty. */
+export const NO_FOOD_MESSAGE = 'The AI found no food in your input.';
+
 export interface ExtractionSuccess {
   success: true;
+  /** Empty if the AI found no food. */
   items: AIItem[];
   hadExtraKeys: boolean;
 }
@@ -72,24 +76,6 @@ export function extractAIImport(text: string): ExtractionResult {
     items: result.data.items,
     hadExtraKeys
   };
-}
-
-/**
- * True if the answer is a valid import with no items, i.e. the AI found no food. The schema requires
- * at least one item, so this case is told apart from a malformed answer.
- */
-export function isEmptyAnswer(text: string): boolean {
-  const json = findJSON(text);
-  if (!json) {
-    return false;
-  }
-  try {
-    const parsed: unknown = JSON.parse(json);
-    const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown } | null)?.items;
-    return Array.isArray(items) && items.length === 0;
-  } catch {
-    return false;
-  }
 }
 
 /**

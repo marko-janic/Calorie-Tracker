@@ -36,6 +36,16 @@ export interface AISettingsSnapshot {
   acknowledged: boolean;
 }
 
+/** The settings of a device where nothing is stored. Also used when the storage cannot be read. */
+export const DEFAULT_AI_SETTINGS: AISettingsSnapshot = {
+  provider: DEFAULT_PROVIDER,
+  hasKey: { openai: false, anthropic: false, gemini: false },
+  model: DEFAULT_MODELS[DEFAULT_PROVIDER],
+  modelIsOverride: false,
+  compression: DEFAULT_COMPRESSION,
+  acknowledged: false
+};
+
 export function createAISettings(storage: KeyValueStorage) {
   const keyOf = (provider: AIProvider) => `${STORAGE_PREFIX}key.${provider}`;
   // Non-secret presence marker, so showing that a key exists never has to read the key itself
@@ -66,13 +76,25 @@ export function createAISettings(storage: KeyValueStorage) {
     },
 
     async setApiKey(provider: AIProvider, apiKey: string): Promise<void> {
+      // An unreadable marker counts as missing, so it is written again
+      const marked = await api.hasApiKey(provider).catch(() => false);
       await storage.setItem(keyOf(provider), apiKey.trim());
-      await storage.setItem(hasKeyOf(provider), '1');
+      if (marked) {
+        return;
+      }
+      try {
+        await storage.setItem(hasKeyOf(provider), '1');
+      } catch (cause) {
+        // Without the marker the app would say there is no key, so none may stay behind
+        await storage.removeItem(keyOf(provider)).catch(() => undefined);
+        throw cause;
+      }
     },
 
+    /** The key goes first: if that fails, the marker still says that a key is stored and it can be removed again. */
     async removeApiKey(provider: AIProvider): Promise<void> {
-      await storage.removeItem(hasKeyOf(provider));
       await storage.removeItem(keyOf(provider));
+      await storage.removeItem(hasKeyOf(provider));
     },
 
     /** A fixed-length mask to show that a key is saved. The key itself is never read. */

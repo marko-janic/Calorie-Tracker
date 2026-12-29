@@ -14,7 +14,6 @@ export type AIErrorKind =
   | 'unparseable'
   | 'empty'
   | 'noInput'
-  | 'inputTooLong'
   | 'replyTooLarge'
   | 'needsAcknowledgement'
   | 'provider';
@@ -49,7 +48,6 @@ export interface AskAISuccess {
 }
 
 export interface KeyTestSuccess {
-  /** list: the model list was fetched; generate: listing is forbidden, a minimal generation worked. */
-  via: 'list' | 'generate';
-  models: ModelInfo[];
+  /** null when the models could not be listed, e.g. because the key lacks that permission. The key still works. */
+  models: ModelInfo[] | null;
 }

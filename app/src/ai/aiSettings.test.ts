@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { createAISettings, KeyValueStorage, STORAGE_PREFIX } from './aiSettings';
+import { createAISettings, DEFAULT_AI_SETTINGS, KeyValueStorage, STORAGE_PREFIX } from './aiSettings';
 import { aiStorage as nativeStorage } from './aiStorage.native';
 import { aiStorage as webStorage } from './aiStorage.web';
 import { DEFAULT_MODELS } from './constants';
@@ -92,6 +92,10 @@ describe.each(backends)('AI settings on %s', (_name, backend, rawStore) => {
     expect(await ai.getSnapshot()).toMatchObject({ acknowledged: false });
   });
 
+  it('has the default settings while nothing is stored', async () => {
+    expect(await settings().getSnapshot()).toEqual(DEFAULT_AI_SETTINGS);
+  });
+
   it('ignores stored values it does not know', async () => {
     rawStore.set(`${STORAGE_PREFIX}provider`, 'mystery');
     rawStore.set(`${STORAGE_PREFIX}compression`, 'huge');
@@ -111,6 +115,59 @@ describe.each(backends)('AI settings on %s', (_name, backend, rawStore) => {
     for (const key of rawStore.keys()) {
       expect(key).toMatch(/^kcal\.ai\.[A-Za-z0-9._-]+$/);
     }
+  });
+});
+
+describe('AI settings when the storage fails', () => {
+  const KEY = `${STORAGE_PREFIX}key.openai`;
+  const MARKER = `${STORAGE_PREFIX}haskey.openai`;
+
+  /** A storage in memory where writing or deleting the given entry fails. */
+  const failing = (operation: 'setItem' | 'removeItem', failingKey: string, stored: Record<string, string> = {}) => {
+    const entries = new Map(Object.entries(stored));
+    const guard = (current: string, key: string) => {
+      if (current === operation && key === failingKey) {
+        throw new Error('Keystore error');
+      }
+    };
+    const storage: KeyValueStorage = {
+      getItem: async (key) => entries.get(key) ?? null,
+      setItem: async (key, value) => {
+        guard('setItem', key);
+        entries.set(key, value);
+      },
+      removeItem: async (key) => {
+        guard('removeItem', key);
+        entries.delete(key);
+      }
+    };
+    return { ai: createAISettings(storage), entries };
+  };
+
+  it('still says there is a key when the key could not be deleted', async () => {
+    const { ai, entries } = failing('removeItem', KEY, { [KEY]: 'sk-secret', [MARKER]: '1' });
+
+    await expect(ai.removeApiKey('openai')).rejects.toThrow('Keystore error');
+
+    expect(entries.get(KEY)).toBe('sk-secret');
+    expect(await ai.hasApiKey('openai')).toBe(true);
+  });
+
+  it('does not leave a new key behind when its marker could not be written', async () => {
+    const { ai, entries } = failing('setItem', MARKER);
+
+    await expect(ai.setApiKey('openai', 'sk-secret')).rejects.toThrow('Keystore error');
+
+    expect(entries.size).toBe(0);
+  });
+
+  it('replaces a key without writing the marker again', async () => {
+    const { ai } = failing('setItem', MARKER, { [KEY]: 'sk-old', [MARKER]: '1' });
+
+    await ai.setApiKey('openai', 'sk-new');
+
+    expect(await ai.getApiKey('openai')).toBe('sk-new');
+    expect(await ai.hasApiKey('openai')).toBe(true);
   });
 });
 

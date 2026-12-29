@@ -46,6 +46,14 @@ describe('buildPrompt', () => {
     expect(buildPrompt()).toContain('"portionSize" and "portionUnit" are either both given or both null');
   });
 
+  it('allows an empty list when there is no food, but not in a refinement, where the photos are missing', () => {
+    const rule = 'reply with an empty "items" list';
+
+    expect(buildPrompt('nothing yet')).toContain(rule);
+    expect(buildPrompt(undefined, { withPhotos: true })).toContain(rule);
+    expect(buildPrompt(undefined, { refinement: { items: [{ name: 'Salmon', kcal: 640 }], instruction: 'less' } })).not.toContain(rule);
+  });
+
   it('keeps the rules and schema in the photo-aware variant, which identifies the food from the photos', () => {
     const prompt = buildPrompt('with extra cheese', { withPhotos: true });
 
@@ -85,7 +93,6 @@ describe('generateJSONSchema', () => {
         schemaVersion: { const: 1, type: 'number' },
         items: {
           type: 'array',
-          minItems: 1,
           maxItems: 50,
           items: {
             type: 'object',

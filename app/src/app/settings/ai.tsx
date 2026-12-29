@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Card, Checkbox, HelperText, List, Menu, SegmentedButtons, Text, TextInput } from 'react-native-paper';
 
@@ -31,6 +31,8 @@ export default function AISettingsScreen() {
   const [modelsStatus, setModelsStatus] = useState<Status>({ kind: 'idle' });
   const [modelMenu, setModelMenu] = useState(false);
   const [modelDraft, setModelDraft] = useState('');
+  // Stops the key test and the model list when the panel is reset, so a late reply can not show up under another provider
+  const requests = useRef<AbortController | null>(null);
 
   const provider = settings?.provider ?? 'openai';
   const label = PROVIDER_LABELS[provider];
@@ -39,6 +41,8 @@ export default function AISettingsScreen() {
 
   const resetPanel = () => {
     // Everything here belongs to one provider's key
+    requests.current?.abort();
+    requests.current = null;
     setDraft('');
     setReplacing(false);
     setTest({ kind: 'idle' });
@@ -47,6 +51,15 @@ export default function AISettingsScreen() {
     setModelMenu(false);
     setModelDraft('');
   };
+
+  // Requests that are still running when the screen closes are stopped
+  useEffect(
+    () => () => {
+      requests.current?.abort();
+      requests.current = null;
+    },
+    []
+  );
 
   useEffect(() => {
     let current = true;
@@ -92,39 +105,55 @@ export default function AISettingsScreen() {
   };
 
   const remove = async () => {
-    await aiSettings.removeApiKey(provider);
+    try {
+      await aiSettings.removeApiKey(provider);
+    } catch {
+      showSnackbar("Couldn't remove the key. It may still be on this device. Try again.");
+      return;
+    }
     resetPanel();
     await reload();
     showSnackbar(`${label} key removed`);
   };
 
   const runTest = async () => {
+    const { signal } = (requests.current ??= new AbortController());
     const apiKey = draft.trim() || (await aiSettings.getApiKey(provider));
+    if (signal.aborted) {
+      return;
+    }
     if (!apiKey) {
       setTest({ kind: 'error', text: 'Enter a key first.' });
       return;
     }
     setTest({ kind: 'running' });
-    const result = await testKey(provider, apiKey, settings?.model ?? DEFAULT_MODELS[provider]);
+    const result = await testKey(provider, apiKey, settings?.model ?? DEFAULT_MODELS[provider], signal);
+    if (signal.aborted) {
+      return;
+    }
     if (!result.ok) {
       setTest({ kind: 'error', text: result.error.providerDetail ? `${result.error.message}\n${result.error.providerDetail}` : result.error.message });
       return;
     }
-    if (result.value.via === 'list') {
+    if (result.value.models) {
       setModels(result.value.models);
       setTest({ kind: 'ok', text: `The key works. ${result.value.models.length} chat models are available.` });
     } else {
-      setTest({ kind: 'ok', text: "The key works. It can't list models, so a small test request was used." });
+      setTest({ kind: 'ok', text: "The key works, but its models couldn't be listed. Enter a model ID yourself under Advanced if you want a different one." });
     }
   };
 
   const loadModels = useCallback(async () => {
+    const { signal } = (requests.current ??= new AbortController());
     const apiKey = await aiSettings.getApiKey(provider);
-    if (!apiKey) {
+    if (!apiKey || signal.aborted) {
       return;
     }
     setModelsStatus({ kind: 'running' });
-    const result = await listModels(provider, apiKey);
+    const result = await listModels(provider, apiKey, signal);
+    if (signal.aborted) {
+      return;
+    }
     if (result.ok) {
       setModels(result.value);
       setModelsStatus({ kind: 'idle' });
@@ -181,6 +210,11 @@ export default function AISettingsScreen() {
           <Text variant="bodySmall" style={styles.bullet}>
             • Use a scoped key with a spend limit, created just for this app. If it leaks, the damage stays limited.
           </Text>
+          {provider === 'openai' ? (
+            <Text variant="bodySmall" style={styles.bullet}>
+              • A restricted OpenAI key needs the permission &quot;Model capabilities: Request&quot;. &quot;List models: Read&quot; is optional and fills the model menu.
+            </Text>
+          ) : null}
           <Text variant="bodySmall" style={styles.bullet}>
             • Keys stay on this device. They are never synced and the sync server never sees them, nor your prompts or photos.
           </Text>

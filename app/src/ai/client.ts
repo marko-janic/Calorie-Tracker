@@ -1,5 +1,5 @@
-import { AIProvider, MAX_INPUT_CHARS, MAX_RAW_REPLY_CHARS, MAX_RESPONSE_CHARS, PHOTO_LIMITS, PROVIDER_LABELS, REQUEST_TIMEOUT_MS } from './constants';
-import { extractAIImport, isEmptyAnswer } from './extract';
+import { AIProvider, MAX_RAW_REPLY_CHARS, MAX_RESPONSE_CHARS, PHOTO_LIMITS, PROVIDER_LABELS, REQUEST_TIMEOUT_MS } from './constants';
+import { extractAIImport, NO_FOOD_MESSAGE } from './extract';
 import { getModelFlags, ModelInfo } from './models';
 import { apiKeyProblem } from './keyFormat';
 import { buildPrompt } from './prompt';
@@ -116,6 +116,9 @@ type Classified = { error: AIError } | { badRequest: string; providerDetail: str
 /** A 403 can also mean region, permission or billing, so it only counts as a bad key when the provider says so. */
 const KEY_REJECTED_TEXT = /api key not valid|API_KEY_INVALID|incorrect api key|invalid (x-)?api[- ]?key|invalid key|api key.{0,40}(revoked|disabled|expired|deleted)/i;
 
+/** A valid key without the needed permission. OpenAI sends this with 401 as well as 403, so the status can not tell it from a bad key. */
+const MISSING_PERMISSION_TEXT = /missing scopes|insufficient permissions/i;
+
 /** Maps a failed HTTP response to an error. A plain 400 is left to the caller, which may retry. */
 function classify(provider: AIProvider, result: HttpResult, context: { model: string; photos: boolean; listing?: boolean }): Classified {
   const label = PROVIDER_LABELS[provider];
@@ -124,7 +127,9 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
   const providerDetail = `HTTP ${status}: ${message}`.slice(0, 500);
   const error = (kind: AIError['kind'], text: string): Classified => ({ error: { kind, message: text, status, providerDetail } });
 
-  const keyRejected = status === 401 || (provider === 'gemini' && /api key not valid|API_KEY_INVALID/i.test(text)) || (status === 403 && KEY_REJECTED_TEXT.test(text));
+  const missingPermission = (status === 401 || status === 403) && MISSING_PERMISSION_TEXT.test(message);
+  const keyRejected =
+    (status === 401 && !missingPermission) || (provider === 'gemini' && /api key not valid|API_KEY_INVALID/i.test(text)) || (status === 403 && KEY_REJECTED_TEXT.test(text));
   if (keyRejected) {
     return error('badKey', `${label} rejected the API key. Check the key in the AI settings.`);
   }
@@ -133,6 +138,10 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
   }
   if (context.listing) {
     return error('provider', `${label} did not list the models (${status}).`);
+  }
+  if (missingPermission) {
+    const hint = provider === 'openai' ? ' Turn on the "Model capabilities" permission for it at OpenAI.' : '';
+    return error('provider', `The key is valid but isn't allowed to send requests to models.${hint}`);
   }
   if (status === 403) {
     return error('provider', `${label} refused the request (403). The key may lack a permission, or the region or billing of the account may be the problem: ${message}`.slice(0, 300));
@@ -216,9 +225,6 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
   } else if (!description && photos.length === 0) {
     return fail('noInput', photosIgnored ? 'This model cannot read photos. Add a description.' : 'Add a description or a photo first.');
   }
-  if (description.length > MAX_INPUT_CHARS || (refinement && refinement.instruction.trim().length > MAX_INPUT_CHARS)) {
-    return fail('inputTooLong', `Keep the text under ${MAX_INPUT_CHARS} characters.`);
-  }
   const tooLarge = photoLimitProblem(provider, photos);
   if (tooLarge) {
     return { ok: false, error: tooLarge };
@@ -240,10 +246,10 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
   const text = result.text ?? '';
   const extracted = extractAIImport(text);
   if (extracted.success) {
+    if (extracted.items.length === 0) {
+      return fail('empty', NO_FOOD_MESSAGE);
+    }
     return { ok: true, value: { items: extracted.items, hadExtraKeys: extracted.hadExtraKeys, photosIgnored } };
-  }
-  if (isEmptyAnswer(text)) {
-    return fail('empty', 'The AI found no food in your input.');
   }
   return fail('unparseable', text.trim() ? extracted.error : 'The AI sent an empty reply', {
     rawReply: redact(text, apiKey).slice(0, MAX_RAW_REPLY_CHARS),
@@ -276,20 +282,18 @@ export async function listModels(provider: AIProvider, apiKey: string, signal?: 
 }
 
 /**
- * Checks a key by listing the models. A scoped key that cannot list models falls back to a minimal
- * generation call.
+ * Checks a key with a minimal generation call to the selected model, because that is what Ask AI needs.
+ * Listing models is a separate permission: it says nothing about generating, so it only fills the model
+ * menu and does not decide the result.
  */
 export async function testKey(provider: AIProvider, apiKey: string, model: string, signal?: AbortSignal): Promise<AIOutcome<KeyTestSuccess>> {
-  const listed = await listModels(provider, apiKey, signal);
-  if (listed.ok) {
-    return { ok: true, value: { via: 'list', models: listed.value } };
-  }
-  if (listed.error.kind !== 'provider' || (listed.error.status !== 403 && listed.error.status !== 404)) {
-    return listed;
-  }
   const result = await generate(provider, { apiKey, model, prompt: 'Reply with the word OK.', photos: [], jsonMode: false, signal });
   if ('badRequest' in result) {
     return badRequestError(provider, result, false);
   }
-  return result.ok ? { ok: true, value: { via: 'generate', models: [] } } : result;
+  if (!result.ok) {
+    return result;
+  }
+  const listed = await listModels(provider, apiKey, signal);
+  return { ok: true, value: { models: listed.ok ? listed.value : null } };
 }

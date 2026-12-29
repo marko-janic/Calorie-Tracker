@@ -39,6 +39,10 @@ describe('extractAIImport', () => {
     }
   });
 
+  it.each(['{"schemaVersion":1,"items":[]}', '[]'])('accepts an empty list, the answer when there is no food: %s', (text) => {
+    expect(extractAIImport(text)).toEqual({ success: true, items: [], hadExtraKeys: false });
+  });
+
   it('fails on invalid JSON', () => {
     const text = '{invalid json}';
     const result = extractAIImport(text);
