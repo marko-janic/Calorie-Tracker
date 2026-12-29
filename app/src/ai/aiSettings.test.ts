@@ -48,18 +48,13 @@ describe.each(backends)('AI settings on %s', (_name, backend, rawStore) => {
     expect((await ai.getSnapshot()).hasKey).toEqual({ openai: true, anthropic: true, gemini: false });
   });
 
-  it('only returns asterisks for display and removes a single key', async () => {
+  it('removes a single key', async () => {
     const ai = settings();
     await ai.setApiKey('openai', 'sk-openai-secret');
     await ai.setApiKey('gemini', 'g-key');
 
-    const mask = await ai.getMaskedKey('openai');
-    expect(mask).toMatch(/^\*+$/);
-    expect(mask).toBe(await ai.getMaskedKey('gemini'));
-
     await ai.removeApiKey('openai');
 
-    expect(await ai.getMaskedKey('openai')).toBeNull();
     expect(await ai.hasApiKey('openai')).toBe(false);
     expect(await ai.getApiKey('gemini')).toBe('g-key');
   });

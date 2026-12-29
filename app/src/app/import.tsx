@@ -1,18 +1,18 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Card, HelperText, IconButton, List, Text, TextInput } from 'react-native-paper';
 
-import { askAI, photoLimitProblem } from '../ai/client';
-import { DEFAULT_COMPRESSION, MAX_PHOTOS, PROVIDER_LABELS } from '../ai/constants';
+import { photoLimitProblem } from '../ai/client';
+import { DEFAULT_COMPRESSION, DEFAULT_PROVIDER, MAX_PHOTOS, PROVIDER_LABELS } from '../ai/constants';
 import { extractAIImport, NO_FOOD_MESSAGE } from '../ai/extract';
 import { getModelFlags } from '../ai/models';
 import { formatBytes, photoBytes } from '../ai/photos';
 import { buildPrompt } from '../ai/prompt';
 import type { AIItem } from '../ai/schema';
 import { aiSettings } from '../ai/settings';
-import type { AIError } from '../ai/types';
+import type { AIError, Refinement } from '../ai/types';
 import { createEntries } from '../db/entries';
 import { DEFAULT_PORTION_UNIT, NutrientField, NutrientFields, NutrientValues, parseNutrientFields } from '../domain/entryForm';
 import type { FieldErrors } from '../domain/formParser';
@@ -25,14 +25,12 @@ import { MealTypeChips } from '../ui/MealTypeChips';
 import { NutrientInputs } from '../ui/NutrientInputs';
 import { useSnackbar } from '../ui/SnackbarProvider';
 import { INPUT_THEME } from '../ui/theme';
+import { useAIRequest } from '../ui/useAIRequest';
 import { useAISettings } from '../ui/useAISettings';
 import { useAttachedPhotos } from '../ui/useAttachedPhotos';
 
 /** The description is kept as a draft until the import is saved (10.1). */
 let descriptionDraft = '';
-
-/** The settings say that there is a key, but it is missing or the device could not decrypt it. */
-const KEY_UNREADABLE: AIError = { kind: 'badKey', message: 'The saved key could not be read. Enter it again in the AI settings.' };
 
 interface PreviewItem {
   key: number;
@@ -194,24 +192,19 @@ export default function AIImport() {
 
   // Photos are never saved, and dropped once the AI has answered
   const { photos, preparing, addPhotos, removePhoto, clearPhotos } = useAttachedPhotos(settings?.compression ?? DEFAULT_COMPRESSION);
-  // One request at a time: the first question, or the adjustment of the preview
-  const [busy, setBusy] = useState<'ask' | 'refine' | null>(null);
+  const { busy, run, cancel } = useAIRequest(settings);
   const [aiError, setAiError] = useState<AIError | null>(null);
   const [refineText, setRefineText] = useState('');
   const [refineError, setRefineError] = useState<AIError | null>(null);
   // The preview before the last adjustment, for Undo
   const [previousItems, setPreviousItems] = useState<PreviewItem[] | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
-  const request = useRef<AbortController | null>(null);
   const descriptionInput = useRef<{ focus: () => void } | null>(null);
-
-  // A request that is still running when the screen closes is stopped
-  useEffect(() => () => request.current?.abort(), []);
 
   const asking = busy === 'ask';
   const refining = busy === 'refine';
   const working = busy !== null;
-  const provider = settings?.provider ?? 'openai';
+  const provider = settings?.provider ?? DEFAULT_PROVIDER;
   const providerLabel = PROVIDER_LABELS[provider];
   const hasKey = settings?.hasKey[provider] ?? false;
   const modelReadsPhotos = settings ? getModelFlags(provider, settings.model).vision !== false : true;
@@ -236,119 +229,61 @@ export default function AIImport() {
   };
 
   const ask = async (options: { textOnly?: boolean } = {}) => {
-    // Claimed before the first await, so a second tap can not start another request
-    if (!settings || request.current) {
-      return;
-    }
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy('ask');
-    const apiKey = await aiSettings.getApiKey(provider).catch(() => null);
-    const acknowledged = await aiSettings.isAcknowledged(provider).catch(() => false);
-    if (!apiKey || controller.signal.aborted) {
-      if (request.current === controller) {
-        request.current = null;
-        setBusy(null);
-      }
-      setAiError(controller.signal.aborted ? null : KEY_UNREADABLE);
-      return;
-    }
-    setAiError(null);
-    const result = await askAI({
-      provider,
-      apiKey,
-      acknowledged,
-      model: settings.model,
-      description,
-      photos: options.textOnly ? [] : photos,
-      signal: controller.signal
-    });
-    if (request.current !== controller) {
-      return;
-    }
-    request.current = null;
-    setBusy(null);
-    if (!result.ok) {
-      // Cancelling is the user's own choice, nothing to report
-      setAiError(result.error.kind === 'cancelled' ? null : result.error);
+    const answered = await run('ask', setAiError, { description, photos: options.textOnly ? [] : photos });
+    if (!answered) {
       return;
     }
     setProblems(null);
-    setExtraKeys(result.value.hadExtraKeys);
-    setItems(result.value.items.map(toPreviewItem));
+    setExtraKeys(answered.hadExtraKeys);
+    setItems(answered.items.map(toPreviewItem));
     setPreviousItems(null);
     setRefineError(null);
     clearPhotos();
   };
 
-  /** The preview as AI items, or null (with the problems marked) while a field is invalid. */
-  const currentAIItems = (): AIItem[] | null => {
-    if (!items) {
-      return null;
-    }
-    const current: AIItem[] = [];
-    const checked = items.map((item) => {
+  /** The checked values of all preview items, or null (with the problems marked) while a field is invalid. */
+  const validateItems = (current: PreviewItem[]) => {
+    const valid: { values: NutrientValues; mealType: MealType | null }[] = [];
+    const checked = current.map((item) => {
       const result = parseNutrientFields(item.fields);
       if (!result.ok) {
         return { ...item, errors: result.errors };
       }
-      current.push(toAIItem(result.value, item.mealType));
+      valid.push({ values: result.value, mealType: item.mealType });
       return { ...item, errors: {} };
     });
-    if (current.length < items.length) {
+    if (valid.length < current.length) {
       setItems(checked);
+      return null;
+    }
+    return valid;
+  };
+
+  /** The preview, with the numbers as the user edited them, and the correction. Null while a field is invalid. */
+  const currentRefinement = (): Refinement | null => {
+    if (!items) {
+      return null;
+    }
+    const valid = validateItems(items);
+    if (!valid) {
       showSnackbar('Fix the marked fields first');
       return null;
     }
-    return current;
+    return { items: valid.map(({ values, mealType }) => toAIItem(values, mealType)), instruction: refineText };
   };
 
-  /** Sends the preview, with the numbers as the user edited them, and the correction back to the AI. */
   const refine = async () => {
-    if (!settings || request.current) {
+    const refinement = currentRefinement();
+    if (!refinement) {
       return;
     }
-    const current = currentAIItems();
-    if (!current || !items) {
-      return;
-    }
-    // Claimed before the first await, so a second tap can not start another request
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy('refine');
-    const apiKey = await aiSettings.getApiKey(provider).catch(() => null);
-    const acknowledged = await aiSettings.isAcknowledged(provider).catch(() => false);
-    if (!apiKey || controller.signal.aborted) {
-      if (request.current === controller) {
-        request.current = null;
-        setBusy(null);
-      }
-      setRefineError(controller.signal.aborted ? null : KEY_UNREADABLE);
-      return;
-    }
-    setRefineError(null);
-    const result = await askAI({
-      provider,
-      apiKey,
-      acknowledged,
-      model: settings.model,
-      description,
-      photos: [],
-      refinement: { items: current, instruction: refineText },
-      signal: controller.signal
-    });
-    if (request.current !== controller) {
-      return;
-    }
-    request.current = null;
-    setBusy(null);
-    if (!result.ok) {
-      setRefineError(result.error.kind === 'cancelled' ? null : result.error);
+    const answered = await run('refine', setRefineError, { description, photos: [], refinement });
+    if (!answered) {
       return;
     }
     setPreviousItems(items);
-    setExtraKeys(result.value.hadExtraKeys);
-    setItems(result.value.items.map(toPreviewItem));
+    setExtraKeys(answered.hadExtraKeys);
+    setItems(answered.items.map(toPreviewItem));
     setRefineText('');
   };
 
@@ -359,16 +294,14 @@ export default function AIImport() {
   };
 
   const copyRefinementInstead = async () => {
-    const current = currentAIItems();
-    if (!current) {
+    const refinement = currentRefinement();
+    if (!refinement) {
       return;
     }
-    await Clipboard.setStringAsync(buildPrompt(description.trim() || undefined, { refinement: { items: current, instruction: refineText } }));
+    await Clipboard.setStringAsync(buildPrompt(description.trim() || undefined, { refinement }));
     showSnackbar('Prompt copied – paste it into your AI chat, then paste the answer under Manual mode');
     setManualOpen(true);
   };
-
-  const cancel = () => request.current?.abort();
 
   const resetModel = async () => {
     await aiSettings.clearModelOverride(provider);
@@ -415,20 +348,12 @@ export default function AIImport() {
     if (!items || items.length === 0) {
       return;
     }
-    const inputs: EntryInput[] = [];
-    const checked = items.map((item) => {
-      const result = parseNutrientFields(item.fields);
-      if (!result.ok) {
-        return { ...item, errors: result.errors };
-      }
-      // Auto uses the item's meal type if the AI provided one, otherwise the inferred type (10.1)
-      inputs.push({ ...result.value, mealType: batchMealType ?? item.mealType, eatenAt });
-      return { ...item, errors: {} };
-    });
-    if (inputs.length < items.length) {
-      setItems(checked);
+    const valid = validateItems(items);
+    if (!valid) {
       return;
     }
+    // Auto uses the item's meal type if the AI provided one, otherwise the inferred type (10.1)
+    const inputs = valid.map(({ values, mealType }): EntryInput => ({ ...values, mealType: batchMealType ?? mealType, eatenAt }));
     createEntries(db, inputs);
     descriptionDraft = '';
     showSnackbar(inputs.length === 1 ? '1 entry saved' : `${inputs.length} entries saved`);

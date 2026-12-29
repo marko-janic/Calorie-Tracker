@@ -22,8 +22,8 @@ export interface KeyValueStorage {
 /** SecureStore keys may only contain letters, digits, ".", "-" and "_". */
 export const STORAGE_PREFIX = 'kcal.ai.';
 
-/** Fixed, so the mask does not reveal the length of the key. */
-const KEY_MASK = '*'.repeat(16);
+/** Shown in place of a saved key. Fixed, so it does not reveal the length of the key. */
+export const KEY_MASK = '*'.repeat(16);
 
 export interface AISettingsSnapshot {
   provider: AIProvider;
@@ -97,11 +97,6 @@ export function createAISettings(storage: KeyValueStorage) {
       await storage.removeItem(hasKeyOf(provider));
     },
 
-    /** A fixed-length mask to show that a key is saved. The key itself is never read. */
-    async getMaskedKey(provider: AIProvider): Promise<string | null> {
-      return (await api.hasApiKey(provider)) ? KEY_MASK : null;
-    },
-
     async getModelOverride(provider: AIProvider): Promise<string | null> {
       return (await storage.getItem(modelKeyOf(provider))) || null;
     },
@@ -113,10 +108,6 @@ export function createAISettings(storage: KeyValueStorage) {
     /** "Reset to app default": the provider follows the app's default model again. */
     clearModelOverride(provider: AIProvider): Promise<void> {
       return storage.removeItem(modelKeyOf(provider));
-    },
-
-    async getModel(provider: AIProvider): Promise<string> {
-      return (await api.getModelOverride(provider)) ?? DEFAULT_MODELS[provider];
     },
 
     async getCompression(): Promise<CompressionStep> {

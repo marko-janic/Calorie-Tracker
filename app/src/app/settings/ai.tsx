@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Card, Checkbox, HelperText, List, Menu, SegmentedButtons, Text, TextInput } from 'react-native-paper';
 
-import { AI_PROVIDERS, AIProvider, compressionOption, COMPRESSION_OPTIONS, DEFAULT_MODELS, PROVIDER_KEY_URLS, PROVIDER_LABELS } from '../../ai/constants';
+import { AI_PROVIDERS, AIProvider, compressionOption, COMPRESSION_OPTIONS, DEFAULT_MODELS, DEFAULT_PROVIDER, PROVIDER_KEY_URLS, PROVIDER_LABELS } from '../../ai/constants';
+import { KEY_MASK } from '../../ai/aiSettings';
 import { listModels, testKey } from '../../ai/client';
 import { apiKeyProblem } from '../../ai/keyFormat';
 import type { ModelInfo } from '../../ai/models';
@@ -24,7 +25,6 @@ export default function AISettingsScreen() {
 
   const [draft, setDraft] = useState('');
   const [replacing, setReplacing] = useState(false);
-  const [maskedKey, setMaskedKey] = useState<string | null>(null);
   const [ackChecked, setAckChecked] = useState(false);
   const [test, setTest] = useState<Status>({ kind: 'idle' });
   const [models, setModels] = useState<ModelInfo[] | null>(null);
@@ -34,7 +34,7 @@ export default function AISettingsScreen() {
   // Stops the key test and the model list when the panel is reset, so a late reply can not show up under another provider
   const requests = useRef<AbortController | null>(null);
 
-  const provider = settings?.provider ?? 'openai';
+  const provider = settings?.provider ?? DEFAULT_PROVIDER;
   const label = PROVIDER_LABELS[provider];
   const hasKey = settings?.hasKey[provider] ?? false;
   const entering = !hasKey || replacing;
@@ -60,14 +60,6 @@ export default function AISettingsScreen() {
     },
     []
   );
-
-  useEffect(() => {
-    let current = true;
-    void aiSettings.getMaskedKey(provider).then((masked) => current && setMaskedKey(masked));
-    return () => {
-      current = false;
-    };
-  }, [provider, hasKey]);
 
   const chooseProvider = async (next: string) => {
     await aiSettings.setActiveProvider(next as AIProvider);
@@ -254,7 +246,7 @@ export default function AISettingsScreen() {
         </View>
       ) : (
         <View>
-          <TextInput mode="outlined" theme={INPUT_THEME} label={`${label} API key`} value={maskedKey ?? ''} editable={false} style={styles.block} />
+          <TextInput mode="outlined" theme={INPUT_THEME} label={`${label} API key`} value={KEY_MASK} editable={false} style={styles.block} />
           <Button icon="swap-horizontal" onPress={() => setReplacing(true)} style={styles.button}>
             Replace key
           </Button>

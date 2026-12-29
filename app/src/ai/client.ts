@@ -3,10 +3,9 @@ import { extractAIImport, NO_FOOD_MESSAGE } from './extract';
 import { getModelFlags, ModelInfo } from './models';
 import { apiKeyProblem } from './keyFormat';
 import { buildPrompt } from './prompt';
-import { buildGenerateRequest, buildListRequest, HttpRequest, readErrorMessage, readModelList, readReplyText, usesJsonMode } from './providers';
+import { HttpRequest, PROVIDER_ADAPTERS, readErrorMessage } from './providers';
 import { isBrowserOffline, isWeb } from './runtime';
-import type { AIItem } from './schema';
-import type { AIError, AIOutcome, AIPhoto, AskAISuccess, KeyTestSuccess } from './types';
+import type { AIError, AIOutcome, AIPhoto, AskAISuccess, KeyTestSuccess, Refinement } from './types';
 
 /**
  * The AI client: sends the description and photos straight from the device to the provider and
@@ -22,7 +21,7 @@ export interface AskAIParams {
   description: string;
   photos: AIPhoto[];
   /** Adjusts a first estimate. Always sent as text only: the photos are not kept after the first answer. */
-  refinement?: { items: AIItem[]; instruction: string };
+  refinement?: Refinement;
   signal?: AbortSignal;
 }
 
@@ -111,7 +110,7 @@ async function send(request: HttpRequest, apiKey: string, signal?: AbortSignal):
   }
 }
 
-type Classified = { error: AIError } | { badRequest: string; providerDetail: string; status: number };
+type Classified = { error: AIError } | { badRequest: string; providerDetail: string };
 
 /** A 403 can also mean region, permission or billing, so it only counts as a bad key when the provider says so. */
 const KEY_REJECTED_TEXT = /api key not valid|API_KEY_INVALID|incorrect api key|invalid (x-)?api[- ]?key|invalid key|api key.{0,40}(revoked|disabled|expired|deleted)/i;
@@ -125,7 +124,7 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
   const message = readErrorMessage(result.body) ?? result.text.slice(0, 200);
   const { status, text } = result;
   const providerDetail = `HTTP ${status}: ${message}`.slice(0, 500);
-  const error = (kind: AIError['kind'], text: string): Classified => ({ error: { kind, message: text, status, providerDetail } });
+  const error = (kind: AIError['kind'], text: string): Classified => ({ error: { kind, message: text, providerDetail } });
 
   const missingPermission = (status === 401 || status === 403) && MISSING_PERMISSION_TEXT.test(message);
   const keyRejected =
@@ -156,7 +155,7 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
     if (context.photos && /image|photo|vision|multimodal|inline_data|mime/i.test(text)) {
       return error('photoRejected', 'This model may not support photos. You can retry with text only.');
     }
-    return { badRequest: message, providerDetail, status };
+    return { badRequest: message, providerDetail };
   }
   if (status >= 500) {
     return error('provider', `${label} had a problem (${status}). Try again later.`);
@@ -164,21 +163,21 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
   return error('provider', `${label} answered with an error (${status}): ${message}`.slice(0, 300));
 }
 
-type BadRequest = { ok: false; badRequest: string; providerDetail: string; status: number };
+type BadRequest = { ok: false; badRequest: string; providerDetail: string };
 type GenerateResult = { ok: true; text: string | null } | { ok: false; error: AIError } | BadRequest;
 
 async function generate(
   provider: AIProvider,
   params: { apiKey: string; model: string; prompt: string; photos: AIPhoto[]; jsonMode: boolean; signal?: AbortSignal }
 ): Promise<GenerateResult> {
-  const request = buildGenerateRequest(provider, { ...params, web: isWeb() });
+  const request = PROVIDER_ADAPTERS[provider].generateRequest({ ...params, web: isWeb() });
   const sent = await send(request, params.apiKey, params.signal);
   if (!sent.ok) {
     return sent;
   }
   const { value } = sent;
   if (value.status >= 200 && value.status < 300) {
-    return { ok: true, text: readReplyText(provider, value.body) };
+    return { ok: true, text: PROVIDER_ADAPTERS[provider].replyText(value.body) };
   }
   const classified = classify(provider, value, { model: params.model, photos: params.photos.length > 0 });
   return 'error' in classified ? { ok: false, error: classified.error } : { ok: false, ...classified };
@@ -186,7 +185,7 @@ async function generate(
 
 /** The error for a 400 that stayed after the retry. The provider's own message is kept for the details. */
 function badRequestError(provider: AIProvider, bad: BadRequest, withPhotos: boolean): { ok: false; error: AIError } {
-  const extra = { status: bad.status, providerDetail: bad.providerDetail };
+  const extra = { providerDetail: bad.providerDetail };
   return withPhotos
     ? fail('photoRejected', 'The request with photos was rejected. The model may not support photos, or something else was wrong: see the details. You can retry with text only.', extra)
     : fail('provider', `${PROVIDER_LABELS[provider]} rejected the request: ${bad.badRequest}`.slice(0, 300), extra);
@@ -216,14 +215,13 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
   const description = params.description.trim();
   const visionKnownMissing = getModelFlags(provider, model).vision === false;
   const photos = refinement || visionKnownMissing ? [] : params.photos;
-  const photosIgnored = !refinement && visionKnownMissing && params.photos.length > 0;
 
   if (refinement) {
     if (!refinement.instruction.trim()) {
       return fail('noInput', 'Write what the AI should change.');
     }
   } else if (!description && photos.length === 0) {
-    return fail('noInput', photosIgnored ? 'This model cannot read photos. Add a description.' : 'Add a description or a photo first.');
+    return fail('noInput', params.photos.length > 0 ? 'This model cannot read photos. Add a description.' : 'Add a description or a photo first.');
   }
   const tooLarge = photoLimitProblem(provider, photos);
   if (tooLarge) {
@@ -231,7 +229,7 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
   }
 
   const prompt = buildPrompt(description || undefined, { withPhotos: photos.length > 0, refinement });
-  const jsonMode = usesJsonMode(provider, model);
+  const jsonMode = PROVIDER_ADAPTERS[provider].usesJsonMode(model);
   let result = await generate(provider, { apiKey, model, prompt, photos, jsonMode, signal });
   if ('badRequest' in result && jsonMode) {
     result = await generate(provider, { apiKey, model, prompt, photos, jsonMode: false, signal });
@@ -249,7 +247,7 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
     if (extracted.items.length === 0) {
       return fail('empty', NO_FOOD_MESSAGE);
     }
-    return { ok: true, value: { items: extracted.items, hadExtraKeys: extracted.hadExtraKeys, photosIgnored } };
+    return { ok: true, value: { items: extracted.items, hadExtraKeys: extracted.hadExtraKeys } };
   }
   return fail('unparseable', text.trim() ? extracted.error : 'The AI sent an empty reply', {
     rawReply: redact(text, apiKey).slice(0, MAX_RAW_REPLY_CHARS),
@@ -263,7 +261,7 @@ export async function listModels(provider: AIProvider, apiKey: string, signal?: 
   let pageToken: string | undefined;
   // Gemini pages its list; the others return everything at once
   for (let page = 0; page < 5; page++) {
-    const sent = await send(buildListRequest(provider, apiKey, isWeb(), pageToken), apiKey, signal);
+    const sent = await send(PROVIDER_ADAPTERS[provider].listRequest(apiKey, isWeb(), pageToken), apiKey, signal);
     if (!sent.ok) {
       return sent;
     }
@@ -271,7 +269,7 @@ export async function listModels(provider: AIProvider, apiKey: string, signal?: 
       const classified = classify(provider, sent.value, { model: '', photos: false, listing: true });
       return 'error' in classified ? { ok: false, error: classified.error } : badRequestError(provider, { ok: false, ...classified }, false);
     }
-    const read = readModelList(provider, sent.value.body);
+    const read = PROVIDER_ADAPTERS[provider].modelList(sent.value.body);
     models.push(...read.models);
     pageToken = read.nextPageToken;
     if (!pageToken) {

@@ -10,6 +10,9 @@ const VARIANTS = [
   { name: 'desktop-dark', viewport: { width: 1280, height: 800 }, colorScheme: 'dark' }
 ] as const;
 
+// Tests of the behaviour, without screenshots. They would do the same in every variant, so they run once, in a project of their own.
+const FUNCTIONAL_TESTS = '**/import-ai.spec.ts';
+
 export default defineConfig({
   testDir: './e2e',
   // A flaky screen is fixed at the cause, not by retrying or loosening the limits
@@ -28,7 +31,10 @@ export default defineConfig({
     timezoneId: 'Europe/Vienna',
     serviceWorkers: 'block'
   },
-  projects: VARIANTS.map(({ name, viewport, colorScheme }) => ({ name, use: { viewport, colorScheme } })),
+  projects: [
+    ...VARIANTS.map(({ name, viewport, colorScheme }) => ({ name, testIgnore: FUNCTIONAL_TESTS, use: { viewport, colorScheme } })),
+    { name: 'functional', testMatch: FUNCTIONAL_TESTS, use: { viewport: VARIANTS[0].viewport, colorScheme: VARIANTS[0].colorScheme } }
+  ],
   // The static E2E export (npm run e2e:build), not the dev server
   webServer: {
     command: `node e2e/serve.mjs ${PORT}`,

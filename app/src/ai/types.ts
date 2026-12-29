@@ -25,8 +25,6 @@ export interface AIError {
   /** The model's reply, for unparseable results. Never contains the key. */
   rawReply?: string;
   details?: string[];
-  /** HTTP status of the provider's answer, when there was one. */
-  status?: number;
   /** What the provider or the network layer said, with the key removed. For a "Details" view. */
   providerDetail?: string;
 }
@@ -38,13 +36,18 @@ export interface AIPhoto {
   mimeType: 'image/jpeg';
 }
 
+/** The user checked a first estimate and asks for a correction. */
+export interface Refinement {
+  /** The current estimate, with the numbers the user edited. */
+  items: AIItem[];
+  instruction: string;
+}
+
 export type AIOutcome<T> = { ok: true; value: T } | { ok: false; error: AIError };
 
 export interface AskAISuccess {
   items: AIItem[];
   hadExtraKeys: boolean;
-  /** The photos were left out because the model is known not to read images. */
-  photosIgnored: boolean;
 }
 
 export interface KeyTestSuccess {

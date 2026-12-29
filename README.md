@@ -46,6 +46,8 @@ git push origin v0.4.0
 
 The `visual` job in `pr.yml` shoots the main screens of the web build (4 variants: mobile and desktop, light and dark) with Playwright and compares them with the PNGs in `app/e2e/baselines/`. It runs on pull requests to `main` and on pushes to `main`. A mismatch fails the check; download the `playwright-report` artifact of the run to see expected, actual and diff.
 
+The job also runs functional browser tests that take no screenshots (`app/e2e/import-ai.spec.ts`). They run once, in the `functional` project of `app/playwright.config.ts`, instead of in all 4 variants.
+
 To update the baselines after an intended UI change:
 
 1. Open **Actions → Update visual baselines → Run workflow** and pick the PR branch (it refuses to run on `main`).

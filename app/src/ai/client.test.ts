@@ -188,12 +188,12 @@ describe('askAI errors', () => {
 
     const result = await ask({ photos: [PHOTO] });
 
-    expect(result).toMatchObject({ ok: false, error: { kind: 'photoRejected', status: 400, providerDetail: 'HTTP 400: Invalid parameter for ***' } });
+    expect(result).toMatchObject({ ok: false, error: { kind: 'photoRejected', providerDetail: 'HTTP 400: Invalid parameter for ***' } });
   });
 
   it('does not call a 403 without a key message a bad key', async () => {
     fetchMock.mockResolvedValue(respond(403, { error: { message: 'Country, region, or territory not supported' } }));
-    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'provider', status: 403, providerDetail: expect.stringContaining('region') } });
+    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'provider', providerDetail: expect.stringMatching(/^HTTP 403: .*region/) } });
 
     fetchMock.mockResolvedValue(respond(403, { error: { message: 'Incorrect API key provided' } }));
     expect(await ask()).toMatchObject({ ok: false, error: { kind: 'badKey' } });
@@ -277,14 +277,14 @@ describe('askAI errors', () => {
 });
 
 describe('vision gating', () => {
-  it('drops photos for a model that is known not to read them and says so', async () => {
+  it('drops photos for a model that is known not to read them', async () => {
     fetchMock.mockResolvedValue(openaiReply(GOOD));
 
     const result = await ask({ model: 'gpt-3.5-turbo', photos: [PHOTO] });
 
     expect(sent().body.messages[0].content).toEqual(expect.any(String));
     expect(sent().body.messages[0].content).not.toContain('attached photos');
-    expect(result).toMatchObject({ ok: true, value: { photosIgnored: true } });
+    expect(result).toMatchObject({ ok: true });
   });
 
   it('does not send a photo-only request to a model that cannot read photos', async () => {
@@ -377,7 +377,7 @@ describe('refinement', () => {
     expect(content).toContain('What I ate:\nsalmon with rice');
     expect(content).toContain('"kcal": 640');
     expect(content).toContain('Correction from the user:\nIt was much less salmon, about 100 g');
-    expect(result).toMatchObject({ ok: true, value: { items: [expect.objectContaining({ kcal: 210 })], photosIgnored: false } });
+    expect(result).toMatchObject({ ok: true, value: { items: [expect.objectContaining({ kcal: 210 })] } });
   });
 
   it('needs a correction', async () => {
@@ -410,7 +410,7 @@ describe('listModels', () => {
     });
   });
 
-  it('takes the capability flags from Anthropic', async () => {
+  it('takes the vision flag from Anthropic', async () => {
     fetchMock.mockResolvedValue(
       respond(200, {
         data: [
@@ -425,8 +425,8 @@ describe('listModels', () => {
     expect(result).toEqual({
       ok: true,
       value: [
-        { id: 'claude-haiku-5-5', vision: true, structuredOutputs: true },
-        { id: 'claude-text-only', vision: false, structuredOutputs: false }
+        { id: 'claude-haiku-5-5', vision: true },
+        { id: 'claude-text-only', vision: false }
       ]
     });
   });
@@ -477,7 +477,7 @@ describe('testKey', () => {
 
     expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({
       ok: false,
-      error: { kind: 'provider', status, message: expect.stringContaining('"Model capabilities"') }
+      error: { kind: 'provider', providerDetail: expect.stringContaining(`HTTP ${status}:`), message: expect.stringContaining('"Model capabilities"') }
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

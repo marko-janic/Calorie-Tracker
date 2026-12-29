@@ -3,7 +3,6 @@
  * models can do, and the limits. Update this file when the providers' docs change. Last checked
  * against the providers' docs in December 2026.
  */
-export const AI_CONSTANTS_VERSION = 1;
 
 export type AIProvider = 'openai' | 'anthropic' | 'gemini';
 
@@ -56,7 +55,7 @@ export interface ModelFlags {
 
 const MODERN: ModelFlags = { vision: true, structuredOutputs: true };
 
-/** Models the app knows by name. Everything else goes through the name heuristics in models.ts. */
+/** Models the app knows by name. Everything else goes through MODEL_NAME_PATTERNS. */
 export const KNOWN_MODELS: Record<AIProvider, Record<string, ModelFlags>> = {
   openai: {
     'gpt-6.3-astra': { vision: true },
@@ -86,6 +85,21 @@ export const KNOWN_MODELS: Record<AIProvider, Record<string, ModelFlags>> = {
   },
   gemini: {
     'gemini-3.5-flash-lite': { vision: true }
+  }
+};
+
+/** What the name of a model says about it, for the models that are not in KNOWN_MODELS. Used in models.ts. */
+export const MODEL_NAME_PATTERNS = {
+  openai: {
+    chat: /^(gpt-|o\d|chatgpt-)/i,
+    notChat: /embedding|tts|whisper|transcribe|audio|realtime|live|image|dall-e|moderation|sora|instruct|codex|davinci|babbage|search|computer-use|deep-research|translate/i,
+    vision: /^(gpt-(4o|4\.1|4\.5|4-turbo|4-vision|[5-9])|o[134](?!-mini)|chatgpt-4o)/i,
+    noVision: /^(gpt-3\.5|gpt-4(-0\d+|-32k.*)?$|o1-(mini|preview)|o3-mini)/i
+  },
+  gemini: {
+    notChat: /tts|image|imagen|embedding|embed|aqa|veo|live|audio|robotics|lyria|music|translate/i,
+    /** Gemma models are open models, some of them without vision. */
+    unknownVision: /^gemma/i
   }
 };
 

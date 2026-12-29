@@ -1,10 +1,11 @@
-import { AIItem, generateJSONSchema } from './schema';
+import { generateJSONSchema } from './schema';
+import type { Refinement } from './types';
 
 export interface PromptOptions {
   /** Photos are attached to the request: the model identifies the food in them. */
   withPhotos?: boolean;
-  /** The user checked a first estimate and asks for a correction. The photos are not sent again. */
-  refinement?: { items: AIItem[]; instruction: string };
+  /** Adjusts a first estimate. The photos are not sent again. */
+  refinement?: Refinement;
 }
 
 /**
