@@ -68,10 +68,16 @@ export default function AISettingsScreen() {
   const canSave = draft.trim() !== '' && keyProblem === null && (!needsAcknowledgement || ackChecked);
 
   const save = async () => {
-    await aiSettings.setApiKey(provider, draft);
-    // Only after the key was stored, so a failed write does not leave a consent without a key
-    if (needsAcknowledgement) {
-      await aiSettings.setAcknowledged(provider);
+    try {
+      await aiSettings.setApiKey(provider, draft);
+      // Only after the key was stored, so a failed write does not leave a consent without a key
+      if (needsAcknowledgement) {
+        await aiSettings.setAcknowledged(provider);
+      }
+    } catch {
+      // The entered key stays in the field, so the user can try again
+      showSnackbar("Couldn't save the key. Try again.");
+      return;
     }
     setAckChecked(false);
     resetPanel();
