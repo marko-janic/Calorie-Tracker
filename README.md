@@ -148,7 +148,7 @@ Check after changes: Home Assistant and wg-easy keep working, and `docker ps` sh
 
 Workflows (GitHub-hosted runners):
 - `.github/workflows/pr.yml`: server tests, app typecheck, lint and tests.
-- `.github/workflows/pr-apk.yml` (on request: `build-apk` label on a pull request, or manual dispatch): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
+- `.github/workflows/pr-apk.yml` (on request, started by hand): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
 - `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): the tag becomes the version → signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
 
 Repository secrets:
@@ -175,10 +175,7 @@ The `GITHUB_TOKEN` covers the GHCR pushes and the release, through the workflow 
 
 ### Test APK from a pull request
 
-`pr-apk.yml` builds an APK only on request. GitHub has no manual jobs like GitLab, so there are two ways to start it:
-
-- Add the `build-apk` label to the pull request. While the label stays on it, every new push is built too. Remove the label to stop.
-- Actions tab → "PR APK" → "Run workflow", and pick the branch.
+`pr-apk.yml` builds an APK only on request: Actions tab → "PR APK" → "Run workflow", and pick the branch of the pull request. New pushes are not built automatically; run it again for a newer APK.
 
 It links the APK in the run summary. On the phone, open the link while logged in to GitHub, allow "Install unknown apps" for the browser once, and install it.
 
