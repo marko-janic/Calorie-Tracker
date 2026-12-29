@@ -91,7 +91,7 @@ jobs:
           name: apk
           path: artifacts/apk
       - run: mv artifacts/apk/app-release.apk artifacts/apk/kcal.apk
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
