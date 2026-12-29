@@ -11,10 +11,11 @@ interface NumberFieldProps {
   /** Unit shown inside the field, e.g. "g". */
   suffix?: string;
   integer?: boolean;
+  disabled?: boolean;
 }
 
 /** A number input. Parsing accepts "," and "." as the decimal separator and ignores spaces (5.4). */
-export function NumberField({ label, value, onChangeText, error, suffix, integer }: NumberFieldProps) {
+export function NumberField({ label, value, onChangeText, error, suffix, integer, disabled }: NumberFieldProps) {
   return (
     <View style={styles.field}>
       <TextInput
@@ -25,6 +26,7 @@ export function NumberField({ label, value, onChangeText, error, suffix, integer
         onChangeText={onChangeText}
         keyboardType={integer ? 'number-pad' : 'decimal-pad'}
         error={error !== undefined}
+        disabled={disabled}
         right={suffix ? <TextInput.Affix text={suffix} /> : undefined}
         dense
       />

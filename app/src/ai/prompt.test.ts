@@ -45,6 +45,36 @@ describe('buildPrompt', () => {
   it('states the both-or-neither rule, which the generated JSON Schema cannot express', () => {
     expect(buildPrompt()).toContain('"portionSize" and "portionUnit" are either both given or both null');
   });
+
+  it('allows an empty list when there is no food, but not in a refinement, where the photos are missing', () => {
+    const rule = 'reply with an empty "items" list';
+
+    expect(buildPrompt('nothing yet')).toContain(rule);
+    expect(buildPrompt(undefined, { withPhotos: true })).toContain(rule);
+    expect(buildPrompt(undefined, { refinement: { items: [{ name: 'Salmon', kcal: 640 }], instruction: 'less' } })).not.toContain(rule);
+  });
+
+  it('keeps the rules and schema in the photo-aware variant, which identifies the food from the photos', () => {
+    const prompt = buildPrompt('with extra cheese', { withPhotos: true });
+
+    expect(prompt).toContain('Identify the food and drinks in the attached photos');
+    expect(prompt).not.toContain('Estimate the food and drinks described');
+    expect(prompt).toContain('EU food-label convention');
+    expect(prompt).toContain('"schemaVersion"');
+    expect(prompt).toContain('What I ate:\nwith extra cheese');
+  });
+
+  it('adds the current estimate and the correction to a refinement, and keeps the rules and schema', () => {
+    const prompt = buildPrompt('salmon with rice', { refinement: { items: [{ name: 'Salmon', kcal: 640 }], instruction: 'much less salmon' } });
+
+    expect(prompt).toContain('Apply the "Correction from the user"');
+    expect(prompt).toContain('Current estimate (the user may have edited the numbers):');
+    expect(prompt).toContain('"name": "Salmon"');
+    expect(prompt).toMatch(/Correction from the user:\nmuch less salmon$/);
+    expect(prompt).toContain('EU food-label convention');
+    expect(prompt).toContain('"schemaVersion"');
+    expect(buildPrompt('salmon')).not.toContain('Correction from the user:');
+  });
 });
 
 describe('generateJSONSchema', () => {
@@ -63,7 +93,6 @@ describe('generateJSONSchema', () => {
         schemaVersion: { const: 1, type: 'number' },
         items: {
           type: 'array',
-          minItems: 1,
           maxItems: 50,
           items: {
             type: 'object',

@@ -15,6 +15,7 @@ A single-user food diary for energy (kcal), protein, carbohydrates, fat and fibr
 3. Operations
 4. Non-interference with Home Assistant and wg-easy
 5. CI/CD secrets and the signing key
+6. AI import with your own API key
 
 ---
 
@@ -44,6 +45,8 @@ git push origin v0.4.0
 ### Visual baselines
 
 The `visual` job in `pr.yml` shoots the main screens of the web build (4 variants: mobile and desktop, light and dark) with Playwright and compares them with the PNGs in `app/e2e/baselines/`. It runs on pull requests to `main` and on pushes to `main`. A mismatch fails the check; download the `playwright-report` artifact of the run to see expected, actual and diff.
+
+The job also runs functional browser tests that take no screenshots (`app/e2e/import-ai.spec.ts`). They run once, in the `functional` project of `app/playwright.config.ts`, instead of in all 4 variants.
 
 To update the baselines after an intended UI change:
 
@@ -147,7 +150,7 @@ Check after changes: Home Assistant and wg-easy keep working, and `docker ps` sh
 
 Workflows (GitHub-hosted runners):
 - `.github/workflows/pr.yml`: server tests, app typecheck, lint and tests.
-- `.github/workflows/pr-apk.yml` (on request: `build-apk` label on a pull request, or manual dispatch): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
+- `.github/workflows/pr-apk.yml` (on request, started by hand): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
 - `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): the tag becomes the version → signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
 
 Repository secrets:
@@ -174,10 +177,7 @@ The `GITHUB_TOKEN` covers the GHCR pushes and the release, through the workflow 
 
 ### Test APK from a pull request
 
-`pr-apk.yml` builds an APK only on request. GitHub has no manual jobs like GitLab, so there are two ways to start it:
-
-- Add the `build-apk` label to the pull request. While the label stays on it, every new push is built too. Remove the label to stop.
-- Actions tab → "PR APK" → "Run workflow", and pick the branch.
+`pr-apk.yml` builds an APK only on request: Actions tab → "PR APK" → "Run workflow", and pick the branch of the pull request. New pushes are not built automatically; run it again for a newer APK.
 
 It links the APK in the run summary. On the phone, open the link while logged in to GitHub, allow "Install unknown apps" for the browser once, and install it.
 
@@ -185,3 +185,32 @@ It links the APK in the run summary. On the phone, open the link while logged in
 - It is signed with the debug key and the workflow uses no secrets, so it can never replace the release app.
 - It is built for arm64 phones only and kept for 14 days.
 - It uses the API version of the pull request. Against an older server it shows the "server is older" message and works offline only.
+
+---
+
+## 6. AI import with your own API key
+
+Besides the copy/paste flow, **AI import** can call an LLM directly. Add a key for OpenAI, Anthropic or Google Gemini in **Settings → AI import** and the import screen gets an "Ask AI" button that also takes up to 3 photos (camera or gallery). The reply goes through the same validation and editable preview as a pasted answer; nothing is saved until you tap "Save all". Without a key the screen works as before, with a hint that points to the AI settings.
+
+**Privacy**
+
+- The device or browser calls the provider's API directly. The server is not involved: no key, prompt or photo is ever sent to it. It only allows the browser to reach the three provider addresses (the `connect-src` rule in `SecurityHeadersMiddleware.cs`).
+- Keys, the active provider, the model choice, the photo compression step and the per-provider acknowledgement live only on the device (key prefix `kcal.ai.`): Android SecureStore on Android, `localStorage` in the browser. They are never synced, are not part of the database, and "Disconnect" in Settings does not clear them. Only "Remove key" deletes a key.
+- The browser storage is weaker than Android's secure storage (any script on the site can read it). The AI settings say so, and advise a scoped key with a spend limit that is used for this app only.
+- **Accepted risk (review finding F2):** on the web the key is stored in clear text in `localStorage` and persists across browser restarts. Any script running on the app's origin (XSS, a compromised dependency, a browser extension with page access) can read it. This is accepted because the web app must be able to set its own key and keep it after the browser is closed, and no client-side storage can prevent same-origin reads. It is limited by the strict CSP (`script-src 'self'`), by the warning in the AI settings, and by using a scoped key with a spend limit. Revoke the key at the provider if the device or site may be compromised.
+- **Accepted risk (Android backup):** Android's automatic backup may include the saved key, but only in encrypted form. What is needed to decrypt it never leaves the phone, so the copy in the backup is useless to anyone else. After restoring the backup on a new phone, the app can't read the old key either. It acts as if no key is saved, and you enter it again.
+- Prompts, replies and the photos as they are sent are kept in memory only and are dropped after the request. Photos are re-encoded to JPEG (this also handles HEIC) and sent as base64. The JPEG re-encoding drops EXIF/GPS metadata, and the re-encoded copy in the app cache is deleted right away (native only). The picked image stays in the app cache while the photo is attached, so it can be encoded again with another compression step. It is deleted when the photo is removed, the AI has answered or the screen closes; if the app is killed before that, it stays until Android clears the cache.
+- The key is never logged and is removed from error messages and from the raw reply that is shown after an unparseable answer.
+
+**Behaviour**
+
+- One provider is active at a time, with one key per provider. Without a model of its own the provider follows the app's default model, so updates of the app can improve the results; picking a model (or entering a model ID) pins it until "Reset to app default".
+- "Test key" sends a minimal request to the selected model (a few tokens), because listing models is a separate permission and does not show that a key may generate. The model list is fetched afterwards and only fills the model menu. A restricted OpenAI key needs "Model capabilities: Request"; "List models: Read" is optional.
+- Requests time out after 60 seconds, can be cancelled, and are never retried automatically, except once without the JSON parameter when a provider answers 400 to it.
+- **Refinement:** under the preview, "Not right? Ask the AI to adjust it" takes a correction in your own words (e.g. "that was much less salmon, about 100 g"). It is one stateless request: the original description, the current preview (with your manual edits, and without items you removed) and the correction go to the provider, and the complete corrected list replaces the preview. Photos are not sent again, because they are dropped after the first answer. "Undo last adjustment" brings the previous preview back. A failed adjustment leaves the preview untouched and offers "Copy prompt instead", which copies the refinement prompt for the manual flow. It needs a key, so the screen without a key is unchanged.
+- Photos: the compression slider in the AI settings (Original, High 2048 px, Medium 1280 px (default), Low 768 px) resizes the long side and sets the JPEG quality. Changing it also applies to photos that are already attached. Models known not to read images drop the photos (with a hint). Unknown models get them, and a rejection offers "retry with text only".
+- On the web the Anthropic call carries the `anthropic-dangerous-direct-browser-access` header. CORS preflights of all three providers were checked (December 2026) and are allowed. If a provider blocks the browser request anyway, the app says so and points to the Android app or copy/paste.
+
+**Maintenance:** default models, which models are known to read photos or support structured output, the provider size limits, the photo limit and the timeout are in `app/src/ai/constants.ts`. Check them against the providers' docs from time to time.
+
+**Shipping:** the feature adds the native modules `expo-image-picker` and `expo-image-manipulator` (plus the picker config plugin and its permission strings), so it needs a new APK. The in-app update flow installs it as usual; the web build only needs a redeploy. The visual baselines of the AI import screen change (the hint), so run "Update visual baselines" for the PR.

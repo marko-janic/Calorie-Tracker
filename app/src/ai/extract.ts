@@ -1,8 +1,12 @@
 import { AIImportSchemaForParsing, AIItem } from './schema';
 import { ZodError } from 'zod';
 
+/** Shown when the answer is valid but its list is empty. */
+export const NO_FOOD_MESSAGE = 'The AI found no food in your input.';
+
 export interface ExtractionSuccess {
   success: true;
+  /** Empty if the AI found no food. */
   items: AIItem[];
   hadExtraKeys: boolean;
 }

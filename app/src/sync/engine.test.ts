@@ -1,3 +1,4 @@
+import { createAISettings } from '../ai/aiSettings';
 import type { LocalEntry, LocalProfile } from '../domain/types';
 import { ApiClient, ApiError, NetworkError } from './api';
 import { DeviceKey, InvalidPairingCodeError, SyncEngine, SyncPlatform } from './engine';
@@ -473,5 +474,20 @@ describe('SyncEngine', () => {
     expect(deviceKey.deleteKey).toHaveBeenCalled();
     expect(store.entries.has('a')).toBe(true);
     expect(engine.getSnapshot().status).toEqual({ state: 'disabled' });
+  });
+
+  it('keeps the AI key of the device on disconnect', async () => {
+    const values = new Map<string, string>();
+    const ai = createAISettings({
+      getItem: async (key) => values.get(key) ?? null,
+      setItem: async (key, value) => void values.set(key, value),
+      removeItem: async (key) => void values.delete(key)
+    });
+    await ai.setApiKey('openai', 'sk-test-0123456789');
+    const { engine } = await paired();
+
+    await engine.disconnect();
+
+    expect(await ai.getApiKey('openai')).toBe('sk-test-0123456789');
   });
 });

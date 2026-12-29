@@ -16,13 +16,15 @@ interface NutrientInputsProps {
   onChange: (field: NutrientField, value: string) => void;
   /** A note below the portion size, e.g. that the nutrients follow it. */
   portionHint?: string;
+  /** Locks every field, e.g. while a request that replaces the values is running. */
+  disabled?: boolean;
 }
 
 /**
  * Name, kcal, quantity, portion size with its unit, macros and notes of an entry, with the live total
  * for quantities other than 1 (9.2).
  */
-export function NutrientInputs({ fields, errors, onChange, portionHint }: NutrientInputsProps) {
+export function NutrientInputs({ fields, errors, onChange, portionHint, disabled }: NutrientInputsProps) {
   const kcal = parseDecimalInput(fields.kcal);
   const quantity = parseDecimalInput(fields.quantity);
   const liveTotal = kcal !== null && quantity !== null && quantity !== 1 ? `= ${formatKcal(kcal * quantity)} kcal` : null;
@@ -36,12 +38,13 @@ export function NutrientInputs({ fields, errors, onChange, portionHint }: Nutrie
         value={fields.name}
         onChangeText={(value) => onChange('name', value)}
         error={errors.name !== undefined}
+        disabled={disabled}
         dense
       />
       {errors.name ? <HelperText type="error">{errors.name}</HelperText> : <View style={styles.gap} />}
       <View style={styles.row}>
         <View style={styles.cell}>
-          <NumberField label="kcal" value={fields.kcal} onChangeText={(value) => onChange('kcal', value)} error={errors.kcal} />
+          <NumberField label="kcal" value={fields.kcal} onChangeText={(value) => onChange('kcal', value)} error={errors.kcal} disabled={disabled} />
         </View>
         <View style={styles.cell}>
           <NumberField
@@ -49,6 +52,7 @@ export function NutrientInputs({ fields, errors, onChange, portionHint }: Nutrie
             value={fields.quantity}
             onChangeText={(value) => onChange('quantity', value)}
             error={errors.quantity}
+            disabled={disabled}
           />
         </View>
       </View>
@@ -64,13 +68,14 @@ export function NutrientInputs({ fields, errors, onChange, portionHint }: Nutrie
             value={fields.portionSize}
             onChangeText={(value) => onChange('portionSize', value)}
             error={errors.portionSize}
+            disabled={disabled}
           />
         </View>
         <View style={styles.cell}>
           <SegmentedButtons
             value={fields.portionUnit}
             onValueChange={(value) => onChange('portionUnit', value)}
-            buttons={UNIT_BUTTONS}
+            buttons={UNIT_BUTTONS.map((button) => ({ ...button, disabled }))}
             density="small"
             style={styles.unit}
           />
@@ -80,18 +85,18 @@ export function NutrientInputs({ fields, errors, onChange, portionHint }: Nutrie
       {portionHint ? <HelperText type="info">{portionHint}</HelperText> : null}
       <View style={styles.row}>
         <View style={styles.cell}>
-          <NumberField label="Protein" suffix="g" value={fields.proteinG} onChangeText={(value) => onChange('proteinG', value)} error={errors.proteinG} />
+          <NumberField label="Protein" suffix="g" value={fields.proteinG} onChangeText={(value) => onChange('proteinG', value)} error={errors.proteinG} disabled={disabled} />
         </View>
         <View style={styles.cell}>
-          <NumberField label="Carbs" suffix="g" value={fields.carbsG} onChangeText={(value) => onChange('carbsG', value)} error={errors.carbsG} />
+          <NumberField label="Carbs" suffix="g" value={fields.carbsG} onChangeText={(value) => onChange('carbsG', value)} error={errors.carbsG} disabled={disabled} />
         </View>
       </View>
       <View style={styles.row}>
         <View style={styles.cell}>
-          <NumberField label="Fat" suffix="g" value={fields.fatG} onChangeText={(value) => onChange('fatG', value)} error={errors.fatG} />
+          <NumberField label="Fat" suffix="g" value={fields.fatG} onChangeText={(value) => onChange('fatG', value)} error={errors.fatG} disabled={disabled} />
         </View>
         <View style={styles.cell}>
-          <NumberField label="Fibre" suffix="g" value={fields.fibreG} onChangeText={(value) => onChange('fibreG', value)} error={errors.fibreG} />
+          <NumberField label="Fibre" suffix="g" value={fields.fibreG} onChangeText={(value) => onChange('fibreG', value)} error={errors.fibreG} disabled={disabled} />
         </View>
       </View>
       <TextInput
@@ -101,6 +106,7 @@ export function NutrientInputs({ fields, errors, onChange, portionHint }: Nutrie
         value={fields.notes}
         onChangeText={(value) => onChange('notes', value)}
         error={errors.notes !== undefined}
+        disabled={disabled}
         multiline
         dense
       />

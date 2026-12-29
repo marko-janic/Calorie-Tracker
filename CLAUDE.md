@@ -1,0 +1,1 @@
+Do not run or update the visual tests locally, there is no reason to. All visual test images are updated in the CI

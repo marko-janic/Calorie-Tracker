@@ -42,6 +42,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-font',
     ['expo-camera', { cameraPermission: 'Kcal uses the camera to scan product barcodes.', recordAudioAndroid: false }],
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'Kcal reads the photos you choose to describe a meal to your AI provider.',
+        cameraPermission: 'Kcal uses the camera to photograph your meals for AI import.',
+        microphonePermission: false
+      }
+    ],
     './plugins/withReleaseSigning.js'
   ],
   experiments: {

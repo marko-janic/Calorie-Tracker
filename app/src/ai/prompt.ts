@@ -1,18 +1,48 @@
 import { generateJSONSchema } from './schema';
+import type { Refinement } from './types';
+
+export interface PromptOptions {
+  /** Photos are attached to the request: the model identifies the food in them. */
+  withPhotos?: boolean;
+  /** Adjusts a first estimate. The photos are not sent again. */
+  refinement?: Refinement;
+}
 
 /**
  * Build the AI import prompt.
  *
  * Per section 10.3, this is the built-in prompt (not editable in v1).
  * It includes instructions, the JSON Schema, and the user's description.
+ * A refinement adds the current estimate and the user's correction, so one request is enough and
+ * the numbers the user already edited are part of it.
  */
-export function buildPrompt(description?: string): string {
+export function buildPrompt(description?: string, options: PromptOptions = {}): string {
   const schema = generateJSONSchema();
   const schemaJson = JSON.stringify(schema, null, 2);
+  const { refinement } = options;
+  const task = refinement
+    ? 'You already estimated the food and drinks under "What I ate" at the end of this message. The user checked the "Current estimate" and asks for a correction. Apply the "Correction from the user" and change only what it affects: when an amount changes, scale kcal and all macros of that item together, and keep the other items as they are. Reply with the complete corrected list, including the items that did not change. Leave out an item the correction removes, and add an item for food the correction adds. Believe the user over your earlier estimate.'
+    : options.withPhotos
+      ? 'Identify the food and drinks in the attached photos and estimate them. If a description is given under "What I ate" at the end of this message, use it together with the photos, e.g. for amounts and ingredients that are not visible. If a photo shows a nutrition label, use its values. Write "name" and "notes" in English.'
+      : 'Estimate the food and drinks described under "What I ate" at the end of this message.';
+  const refinementSections = refinement
+    ? `
+
+Current estimate (the user may have edited the numbers):
+${JSON.stringify({ schemaVersion: 1, items: refinement.items }, null, 2)}
+
+Correction from the user:
+${refinement.instruction.trim()}`
+    : '';
+  // Not for a refinement: its photos are not attached any more, so the rule could empty a correct list
+  const noFoodRule = refinement
+    ? ''
+    : '\n13. If neither the description nor an attached photo contains any food or drink, reply with an empty "items" list. Never invent an item.';
+  const eaten = description || (refinement ? '(not described in words; the first estimate came from photos that are not attached now)' : '');
 
   return `You estimate nutrition values for a food diary app.
 
-Estimate the food and drinks described under "What I ate" at the end of this message.
+${task}
 
 Rules:
 1. Reply with exactly one JSON object inside a single \`\`\`json code block. No other text.
@@ -26,11 +56,11 @@ Rules:
 9. Round kcal to whole numbers and grams to one decimal place.
 10. Set "mealType" only if the description says which meal it was (breakfast, lunch, dinner or snack). Otherwise leave it out.
 11. Use "notes" for one short sentence about important assumptions, e.g. "Assumed 1 tbsp olive oil for frying."
-12. If no amount is given, assume a typical single portion, use it as "portionSize" and say so in "notes".
+12. If no amount is given, assume a typical single portion, use it as "portionSize" and say so in "notes".${noFoodRule}
 
 JSON Schema:
 ${schemaJson}
 
 What I ate:
-${description || ''}`;
+${eaten}${refinementSections}`;
 }
