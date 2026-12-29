@@ -1,4 +1,5 @@
 import { askAI, listModels, photoLimitProblem, testKey } from './client';
+import { MAX_INPUT_CHARS, MAX_RAW_REPLY_CHARS, MAX_RESPONSE_CHARS } from './constants';
 import { isBrowserOffline, isWeb } from './runtime';
 import type { AIPhoto } from './types';
 
@@ -27,7 +28,7 @@ function sent(call = 0) {
 }
 
 const ask = (overrides: Partial<Parameters<typeof askAI>[0]> = {}) =>
-  askAI({ provider: 'openai', apiKey: KEY, model: 'gpt-6-luna', description: 'a banana', photos: [], ...overrides });
+  askAI({ provider: 'openai', apiKey: KEY, acknowledged: true, model: 'gpt-6-luna', description: 'a banana', photos: [], ...overrides });
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -36,6 +37,20 @@ beforeEach(() => {
 });
 
 describe('askAI requests', () => {
+  it('rejects a key with whitespace as a bad key instead of letting fetch fail as "offline"', async () => {
+    const result = await ask({ apiKey: 'sk-test 0123456789' });
+
+    expect(result).toMatchObject({ ok: false, error: { kind: 'badKey', message: 'The key contains spaces or invalid characters.' } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing until the user acknowledged this provider', async () => {
+    const result = await ask({ acknowledged: false });
+
+    expect(result).toMatchObject({ ok: false, error: { kind: 'needsAcknowledgement' } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('sends OpenAI the loose JSON mode, the prompt and no generation parameters', async () => {
     fetchMock.mockResolvedValue(openaiReply(GOOD));
 
@@ -165,6 +180,28 @@ describe('askAI errors', () => {
     expect(JSON.stringify(result)).not.toContain(KEY);
   });
 
+  it('keeps the provider message in the details when photos are rejected after the retry', async () => {
+    fetchMock.mockResolvedValue(respond(400, { error: { message: `Invalid parameter for ${KEY}` } }));
+
+    const result = await ask({ photos: [PHOTO] });
+
+    expect(result).toMatchObject({ ok: false, error: { kind: 'photoRejected', status: 400, providerDetail: 'HTTP 400: Invalid parameter for ***' } });
+  });
+
+  it('does not call a 403 without a key message a bad key', async () => {
+    fetchMock.mockResolvedValue(respond(403, { error: { message: 'Country, region, or territory not supported' } }));
+    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'provider', status: 403, providerDetail: expect.stringContaining('region') } });
+
+    fetchMock.mockResolvedValue(respond(403, { error: { message: 'Incorrect API key provided' } }));
+    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'badKey' } });
+  });
+
+  it('explains a TLS failure instead of calling it offline', async () => {
+    fetchMock.mockRejectedValue(new TypeError('SSL handshake failed'));
+
+    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'provider', providerDetail: 'SSL handshake failed' } });
+  });
+
   it('reports offline when the request fails on Android', async () => {
     fetchMock.mockRejectedValue(new TypeError('Network request failed'));
 
@@ -215,6 +252,22 @@ describe('askAI errors', () => {
   it('needs a description or a photo', async () => {
     expect(await ask({ description: '  ' })).toMatchObject({ ok: false, error: { kind: 'noInput' } });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a description or correction over the length cap before sending', async () => {
+    const long = 'a'.repeat(MAX_INPUT_CHARS + 1);
+
+    expect(await ask({ description: long })).toMatchObject({ ok: false, error: { kind: 'inputTooLong' } });
+    expect(await ask({ refinement: { items: [], instruction: long } })).toMatchObject({ ok: false, error: { kind: 'inputTooLong' } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('discards a reply that is larger than the cap', async () => {
+    fetchMock.mockResolvedValueOnce({ ...openaiReply(GOOD), headers: { get: () => String(MAX_RESPONSE_CHARS + 1) } });
+    fetchMock.mockResolvedValueOnce(respond(200, 'x'.repeat(MAX_RESPONSE_CHARS + 1)));
+
+    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'replyTooLarge' } });
+    expect(await ask()).toMatchObject({ ok: false, error: { kind: 'replyTooLarge' } });
   });
 });
 
@@ -280,6 +333,15 @@ describe('askAI replies', () => {
     const result = await ask();
 
     expect(result).toMatchObject({ ok: false, error: { kind: 'unparseable', rawReply: 'Sorry, *** I cannot do that' } });
+  });
+
+  it('truncates a long raw reply', async () => {
+    fetchMock.mockResolvedValue(openaiReply('x'.repeat(MAX_RAW_REPLY_CHARS + 500)));
+
+    const result = await ask();
+
+    expect(result).toMatchObject({ ok: false, error: { kind: 'unparseable' } });
+    expect(!result.ok && result.error.rawReply).toHaveLength(MAX_RAW_REPLY_CHARS);
   });
 
   it('reports validation problems with the item and field', async () => {
@@ -408,6 +470,13 @@ describe('testKey', () => {
     fetchMock.mockResolvedValue(respond(401, { error: { message: 'Incorrect API key' } }));
 
     expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({ ok: false, error: { kind: 'badKey' } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send a billable request when listing fails with a server error', async () => {
+    fetchMock.mockResolvedValue(respond(500, 'broken'));
+
+    expect(await testKey('openai', KEY, 'gpt-6-luna')).toMatchObject({ ok: false, error: { kind: 'provider', status: 500 } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

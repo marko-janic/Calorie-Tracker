@@ -5,7 +5,7 @@ import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Card, HelperText, IconButton, List, Text, TextInput } from 'react-native-paper';
 
 import { askAI, photoLimitProblem } from '../ai/client';
-import { MAX_PHOTOS, PROVIDER_LABELS } from '../ai/constants';
+import { MAX_INPUT_CHARS, MAX_PHOTOS, PROVIDER_LABELS } from '../ai/constants';
 import { extractAIImport } from '../ai/extract';
 import { getModelFlags } from '../ai/models';
 import { AttachedPhoto, formatBytes, pickPhotos, photoBytes, PhotoSource } from '../ai/photos';
@@ -86,9 +86,22 @@ interface AIErrorBlockProps {
 
 /** An error of the AI request, with what the user can do about it. */
 function AIErrorBlock({ error, onRetry, onCopyPrompt, onResetModel, onEditDescription, onRetryTextOnly }: AIErrorBlockProps) {
+  const [showDetails, setShowDetails] = useState(false);
   return (
     <View>
       <HelperText type="error">{error.message}</HelperText>
+      {error.providerDetail ? (
+        <>
+          <Button compact icon={showDetails ? 'chevron-up' : 'chevron-down'} onPress={() => setShowDetails((shown) => !shown)} style={styles.detailsToggle}>
+            Details
+          </Button>
+          {showDetails ? (
+            <Text selectable variant="bodySmall">
+              {error.providerDetail}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
       {error.details?.map((detail) => (
         <HelperText key={detail} type="error">
           {detail}
@@ -130,7 +143,7 @@ function AIErrorBlock({ error, onRetry, onCopyPrompt, onResetModel, onEditDescri
             </Button>
           </>
         ) : null}
-        {error.kind === 'badKey' ? (
+        {error.kind === 'badKey' || error.kind === 'needsAcknowledgement' ? (
           <Button mode="contained-tonal" icon="key" onPress={() => router.push('/settings/ai')}>
             Open AI settings
           </Button>
@@ -231,6 +244,7 @@ export default function AIImport() {
     request.current = controller;
     setBusy('ask');
     const apiKey = await aiSettings.getApiKey(provider).catch(() => null);
+    const acknowledged = await aiSettings.isAcknowledged(provider).catch(() => false);
     if (!apiKey || controller.signal.aborted) {
       if (request.current === controller) {
         request.current = null;
@@ -242,6 +256,7 @@ export default function AIImport() {
     const result = await askAI({
       provider,
       apiKey,
+      acknowledged,
       model: settings.model,
       description,
       photos: options.textOnly ? [] : photos,
@@ -301,6 +316,7 @@ export default function AIImport() {
     request.current = controller;
     setBusy('refine');
     const apiKey = await aiSettings.getApiKey(provider).catch(() => null);
+    const acknowledged = await aiSettings.isAcknowledged(provider).catch(() => false);
     if (!apiKey || controller.signal.aborted) {
       if (request.current === controller) {
         request.current = null;
@@ -312,6 +328,7 @@ export default function AIImport() {
     const result = await askAI({
       provider,
       apiKey,
+      acknowledged,
       model: settings.model,
       description,
       photos: [],
@@ -461,8 +478,10 @@ export default function AIImport() {
         label="What did you eat?"
         value={description}
         onChangeText={changeDescription}
+        maxLength={MAX_INPUT_CHARS}
         multiline
       />
+      <HelperText type="info" style={styles.counter}>{`${description.length}/${MAX_INPUT_CHARS}`}</HelperText>
 
       {hasKey ? (
         <View>
@@ -574,9 +593,11 @@ export default function AIImport() {
                   placeholder="e.g. That was much less salmon, about 100 g"
                   value={refineText}
                   onChangeText={setRefineText}
+                  maxLength={MAX_INPUT_CHARS}
                   multiline
                   editable={!working}
                 />
+                <HelperText type="info" style={styles.counter}>{`${refineText.length}/${MAX_INPUT_CHARS}`}</HelperText>
                 {refining ? (
                   <View style={styles.asking}>
                     <ActivityIndicator />
@@ -621,6 +642,7 @@ export default function AIImport() {
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 48 },
   button: { marginVertical: 12 },
+  counter: { textAlign: 'right' },
   answer: { minHeight: 140 },
   label: { marginTop: 8, marginBottom: 4 },
   item: { marginBottom: 12 },
@@ -635,5 +657,6 @@ const styles = StyleSheet.create({
   spinner: { marginTop: 8 },
   asking: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 12 },
   errorActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
+  detailsToggle: { alignSelf: 'flex-start' },
   manual: { paddingHorizontal: 0 }
 });

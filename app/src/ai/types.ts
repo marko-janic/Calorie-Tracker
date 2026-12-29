@@ -14,6 +14,9 @@ export type AIErrorKind =
   | 'unparseable'
   | 'empty'
   | 'noInput'
+  | 'inputTooLong'
+  | 'replyTooLarge'
+  | 'needsAcknowledgement'
   | 'provider';
 
 export interface AIError {
@@ -23,6 +26,10 @@ export interface AIError {
   /** The model's reply, for unparseable results. Never contains the key. */
   rawReply?: string;
   details?: string[];
+  /** HTTP status of the provider's answer, when there was one. */
+  status?: number;
+  /** What the provider or the network layer said, with the key removed. For a "Details" view. */
+  providerDetail?: string;
 }
 
 /** A photo that is ready to send: re-encoded as JPEG, held in memory only. */

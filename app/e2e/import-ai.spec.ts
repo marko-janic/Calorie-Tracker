@@ -19,7 +19,7 @@ const CORS = {
 
 /** Stores a key on the device the way the AI settings do (the web backend is localStorage). */
 async function setUpKey(page: Page, extra: Record<string, string> = {}) {
-  const values = { 'kcal.ai.key.openai': 'sk-test-0123456789', 'kcal.ai.ack': '1', ...extra };
+  const values = { 'kcal.ai.key.openai': 'sk-test-0123456789', 'kcal.ai.haskey.openai': '1', 'kcal.ai.ack.openai': '1', ...extra };
   await page.addInitScript((entries) => {
     for (const [key, value] of Object.entries(entries)) {
       localStorage.setItem(key, value);

@@ -35,6 +35,13 @@ export const MAX_PHOTOS = 3;
 
 export const REQUEST_TIMEOUT_MS = 60_000;
 
+/** Longest description and refinement instruction, in characters. They go into a paid request. */
+export const MAX_INPUT_CHARS = 2000;
+
+/** The most of a provider's reply that is read, and the most of an unusable reply that is shown. */
+export const MAX_RESPONSE_CHARS = 1_000_000;
+export const MAX_RAW_REPLY_CHARS = 3000;
+
 /** Anthropic requires max_tokens. Nothing else gets an output cap, because reasoning tokens count against it. */
 export const ANTHROPIC_MAX_TOKENS = 4096;
 

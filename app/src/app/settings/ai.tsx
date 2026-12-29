@@ -4,6 +4,7 @@ import { ActivityIndicator, Button, Card, Checkbox, HelperText, List, Menu, Segm
 
 import { AI_PROVIDERS, AIProvider, compressionOption, COMPRESSION_OPTIONS, DEFAULT_MODELS, PROVIDER_KEY_URLS, PROVIDER_LABELS } from '../../ai/constants';
 import { listModels, testKey } from '../../ai/client';
+import { apiKeyProblem } from '../../ai/keyFormat';
 import type { ModelInfo } from '../../ai/models';
 import { aiSettings } from '../../ai/settings';
 import { KeyInput } from '../../ui/KeyInput';
@@ -57,21 +58,31 @@ export default function AISettingsScreen() {
 
   const chooseProvider = async (next: string) => {
     await aiSettings.setActiveProvider(next as AIProvider);
+    setAckChecked(false);
     resetPanel();
     await reload();
   };
 
   const needsAcknowledgement = settings !== null && !settings.acknowledged;
-  const canSave = draft.trim() !== '' && (!needsAcknowledgement || ackChecked);
+  const keyProblem = draft.trim() === '' ? null : apiKeyProblem(draft);
+  const canSave = draft.trim() !== '' && keyProblem === null && (!needsAcknowledgement || ackChecked);
 
   const save = async () => {
-    if (needsAcknowledgement) {
-      await aiSettings.setAcknowledged();
-    }
     await aiSettings.setApiKey(provider, draft);
+    // Only after the key was stored, so a failed write does not leave a consent without a key
+    if (needsAcknowledgement) {
+      await aiSettings.setAcknowledged(provider);
+    }
+    setAckChecked(false);
     resetPanel();
     await reload();
     showSnackbar(`${label} key saved`);
+  };
+
+  const confirmAcknowledgement = async () => {
+    await aiSettings.setAcknowledged(provider);
+    setAckChecked(false);
+    await reload();
   };
 
   const remove = async () => {
@@ -90,7 +101,7 @@ export default function AISettingsScreen() {
     setTest({ kind: 'running' });
     const result = await testKey(provider, apiKey, settings?.model ?? DEFAULT_MODELS[provider]);
     if (!result.ok) {
-      setTest({ kind: 'error', text: result.error.message });
+      setTest({ kind: 'error', text: result.error.providerDetail ? `${result.error.message}\n${result.error.providerDetail}` : result.error.message });
       return;
     }
     if (result.value.via === 'list') {
@@ -134,6 +145,17 @@ export default function AISettingsScreen() {
   const option = compressionOption(settings.compression);
   const listedModel = models?.find((model) => model.id === settings.model);
 
+  const acknowledgement = (
+    <Checkbox.Item
+      label={`I understand that my text and photos go directly to ${label} under its terms and never to this app's server.`}
+      status={ackChecked ? 'checked' : 'unchecked'}
+      onPress={() => setAckChecked(!ackChecked)}
+      position="leading"
+      labelVariant="bodySmall"
+      labelStyle={styles.checkboxLabel}
+    />
+  );
+
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text variant="bodyMedium" style={styles.text}>
@@ -173,16 +195,8 @@ export default function AISettingsScreen() {
       {entering ? (
         <View>
           <KeyInput label={`${label} API key`} value={draft} onChange={setDraft} />
-          {needsAcknowledgement ? (
-            <Checkbox.Item
-              label={`I understand that my text and photos go directly to ${label} under its terms and never to this app's server.`}
-              status={ackChecked ? 'checked' : 'unchecked'}
-              onPress={() => setAckChecked(!ackChecked)}
-              position="leading"
-              labelVariant="bodySmall"
-              labelStyle={styles.checkboxLabel}
-            />
-          ) : null}
+          {keyProblem ? <HelperText type="error">{keyProblem}</HelperText> : null}
+          {needsAcknowledgement ? acknowledgement : null}
           <Button mode="contained" onPress={() => void save()} disabled={!canSave} style={styles.button}>
             Save key
           </Button>
@@ -204,6 +218,14 @@ export default function AISettingsScreen() {
           <Button icon="swap-horizontal" onPress={() => setReplacing(true)} style={styles.button}>
             Replace key
           </Button>
+          {needsAcknowledgement ? (
+            <View>
+              {acknowledgement}
+              <Button mode="contained" onPress={() => void confirmAcknowledgement()} disabled={!ackChecked} style={styles.button}>
+                Confirm
+              </Button>
+            </View>
+          ) : null}
         </View>
       )}
 

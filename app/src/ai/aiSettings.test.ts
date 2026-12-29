@@ -5,7 +5,7 @@ import { createAISettings, KeyValueStorage, STORAGE_PREFIX } from './aiSettings'
 import { aiStorage as nativeStorage } from './aiStorage.native';
 import { aiStorage as webStorage } from './aiStorage.web';
 import { DEFAULT_MODELS } from './constants';
-import { applyMaskedEdit, maskValue } from './maskedEdit';
+import { apiKeyProblem } from './keyFormat';
 
 const mockSecureStore = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -53,12 +53,14 @@ describe.each(backends)('AI settings on %s', (_name, backend, rawStore) => {
     await ai.setApiKey('openai', 'sk-openai-secret');
     await ai.setApiKey('gemini', 'g-key');
 
-    expect(await ai.getMaskedKey('openai')).toBe('*'.repeat('sk-openai-secret'.length));
-    expect(await ai.getMaskedKey('openai')).not.toContain('s');
+    const mask = await ai.getMaskedKey('openai');
+    expect(mask).toMatch(/^\*+$/);
+    expect(mask).toBe(await ai.getMaskedKey('gemini'));
 
     await ai.removeApiKey('openai');
 
     expect(await ai.getMaskedKey('openai')).toBeNull();
+    expect(await ai.hasApiKey('openai')).toBe(false);
     expect(await ai.getApiKey('gemini')).toBe('g-key');
   });
 
@@ -77,14 +79,17 @@ describe.each(backends)('AI settings on %s', (_name, backend, rawStore) => {
     expect(await ai.getSnapshot()).toMatchObject({ model: DEFAULT_MODELS.openai, modelIsOverride: false });
   });
 
-  it('remembers the acknowledgement and the compression step, defaulting to Medium', async () => {
+  it('remembers the acknowledgement per provider and the compression step, defaulting to Medium', async () => {
     const ai = settings();
     expect(await ai.getSnapshot()).toMatchObject({ acknowledged: false, compression: 'medium' });
 
-    await ai.setAcknowledged();
+    await ai.setAcknowledged('openai');
     await ai.setCompression('low');
 
     expect(await settings().getSnapshot()).toMatchObject({ acknowledged: true, compression: 'low' });
+    expect(await ai.isAcknowledged('anthropic')).toBe(false);
+    await ai.setActiveProvider('anthropic');
+    expect(await ai.getSnapshot()).toMatchObject({ acknowledged: false });
   });
 
   it('ignores stored values it does not know', async () => {
@@ -100,24 +105,26 @@ describe.each(backends)('AI settings on %s', (_name, backend, rawStore) => {
     await ai.setModelOverride('openai', 'm');
     await ai.setActiveProvider('gemini');
     await ai.setCompression('high');
-    await ai.setAcknowledged();
+    await ai.setAcknowledged('gemini');
 
-    expect([...rawStore.keys()].length).toBe(5);
+    expect([...rawStore.keys()].length).toBe(6);
     for (const key of rawStore.keys()) {
       expect(key).toMatch(/^kcal\.ai\.[A-Za-z0-9._-]+$/);
     }
   });
 });
 
-describe('the key field mask', () => {
-  it('shows one asterisk per character', () => {
-    expect(maskValue('abc')).toBe('***');
+describe('apiKeyProblem', () => {
+  it('accepts a normal key, also with surrounding whitespace that is trimmed on save', () => {
+    expect(apiKeyProblem('sk-test-0123456789')).toBeNull();
+    expect(apiKeyProblem('  sk-test-0123456789\n')).toBeNull();
   });
 
-  it('turns typed and pasted text, and deletions, back into the real key', () => {
-    expect(applyMaskedEdit('', 'sk-abc')).toBe('sk-abc');
-    expect(applyMaskedEdit('sk-ab', '*****c')).toBe('sk-abc');
-    expect(applyMaskedEdit('sk-abc', '*****')).toBe('sk-ab');
-    expect(applyMaskedEdit('sk-abc', '')).toBe('');
+  it('accepts short keys and rejects inner whitespace, non-ASCII characters and absurdly long input', () => {
+    expect(apiKeyProblem('abc')).toBeNull();
+    expect(apiKeyProblem('sk-test 0123456789')).toBe('The key contains spaces or invalid characters.');
+    expect(apiKeyProblem('sk-test-\n0123456789')).toBe('The key contains spaces or invalid characters.');
+    expect(apiKeyProblem('sk-test-0123456789é')).toBe('The key contains spaces or invalid characters.');
+    expect(apiKeyProblem('k'.repeat(513))).toMatch(/longer than 512/);
   });
 });

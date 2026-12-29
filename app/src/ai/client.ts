@@ -1,6 +1,7 @@
-import { AIProvider, PHOTO_LIMITS, PROVIDER_LABELS, REQUEST_TIMEOUT_MS } from './constants';
+import { AIProvider, MAX_INPUT_CHARS, MAX_RAW_REPLY_CHARS, MAX_RESPONSE_CHARS, PHOTO_LIMITS, PROVIDER_LABELS, REQUEST_TIMEOUT_MS } from './constants';
 import { extractAIImport, isEmptyAnswer } from './extract';
 import { getModelFlags, ModelInfo } from './models';
+import { apiKeyProblem } from './keyFormat';
 import { buildPrompt } from './prompt';
 import { buildGenerateRequest, buildListRequest, HttpRequest, readErrorMessage, readModelList, readReplyText, usesJsonMode } from './providers';
 import { isBrowserOffline, isWeb } from './runtime';
@@ -15,6 +16,8 @@ import type { AIError, AIOutcome, AIPhoto, AskAISuccess, KeyTestSuccess } from '
 export interface AskAIParams {
   provider: AIProvider;
   apiKey: string;
+  /** Whether the user agreed to send data to this provider. Nothing is sent without it. */
+  acknowledged: boolean;
   model: string;
   description: string;
   photos: AIPhoto[];
@@ -41,6 +44,11 @@ function redact(text: string, apiKey: string): string {
 }
 
 async function send(request: HttpRequest, apiKey: string, signal?: AbortSignal): Promise<AIOutcome<HttpResult>> {
+  // An invalid header value makes fetch throw, which would look like a network problem
+  const keyProblem = apiKeyProblem(apiKey);
+  if (keyProblem) {
+    return fail('badKey', keyProblem);
+  }
   if (signal?.aborted) {
     return fail('cancelled', 'Cancelled.');
   }
@@ -60,7 +68,16 @@ async function send(request: HttpRequest, apiKey: string, signal?: AbortSignal):
       body: request.body,
       signal: controller.signal
     });
-    const text = redact(await response.text(), apiKey);
+    const declaredLength = Number(response.headers?.get?.('content-length'));
+    if (declaredLength > MAX_RESPONSE_CHARS) {
+      void response.body?.cancel?.().catch(() => undefined);
+      return fail('replyTooLarge', 'The provider sent an unexpectedly large reply, so it was discarded.');
+    }
+    const rawText = await response.text();
+    if (rawText.length > MAX_RESPONSE_CHARS) {
+      return fail('replyTooLarge', 'The provider sent an unexpectedly large reply, so it was discarded.');
+    }
+    const text = redact(rawText, apiKey);
     let body: unknown;
     try {
       body = JSON.parse(text);
@@ -68,35 +85,47 @@ async function send(request: HttpRequest, apiKey: string, signal?: AbortSignal):
       body = undefined;
     }
     return { ok: true, value: { status: response.status, body, text } };
-  } catch {
+  } catch (cause) {
     if (timedOut) {
       return fail('timeout', `The request took longer than ${REQUEST_TIMEOUT_MS / 1000} seconds and was stopped.`);
     }
     if (signal?.aborted) {
       return fail('cancelled', 'Cancelled.');
     }
+    const reason = cause instanceof Error && cause.message ? redact(cause.message, apiKey).slice(0, 300) : undefined;
+    const extra = { providerDetail: reason };
+    if (reason && /ssl|tls|certificate|handshake/i.test(reason)) {
+      return fail('provider', 'A secure connection to the provider could not be made. Check the date and time of the device and whether a proxy or a captive portal is in the way.', extra);
+    }
+    if (reason && /header|invalid url/i.test(reason)) {
+      return fail('provider', 'The request could not be built, so nothing was sent.', extra);
+    }
     // fetch only says "failed" for both. In a browser, a blocked cross-origin request looks like a dead connection.
     if (isWeb() && !isBrowserOffline()) {
-      return fail('corsBlocked', 'This provider is not available in the browser. Use the Android app or the copy/paste flow.');
+      return fail('corsBlocked', 'This provider is not available in the browser. Use the Android app or the copy/paste flow.', extra);
     }
-    return fail('offline', 'You seem to be offline. Check your connection and try again.');
+    return fail('offline', 'You seem to be offline. Check your connection and try again.', extra);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', cancel);
   }
 }
 
-type Classified = { error: AIError } | { badRequest: string };
+type Classified = { error: AIError } | { badRequest: string; providerDetail: string; status: number };
+
+/** A 403 can also mean region, permission or billing, so it only counts as a bad key when the provider says so. */
+const KEY_REJECTED_TEXT = /api key not valid|API_KEY_INVALID|incorrect api key|invalid (x-)?api[- ]?key|invalid key|api key.{0,40}(revoked|disabled|expired|deleted)/i;
 
 /** Maps a failed HTTP response to an error. A plain 400 is left to the caller, which may retry. */
 function classify(provider: AIProvider, result: HttpResult, context: { model: string; photos: boolean; listing?: boolean }): Classified {
   const label = PROVIDER_LABELS[provider];
   const message = readErrorMessage(result.body) ?? result.text.slice(0, 200);
   const { status, text } = result;
-  const error = (kind: AIError['kind'], text: string): Classified => ({ error: { kind, message: text } });
+  const providerDetail = `HTTP ${status}: ${message}`.slice(0, 500);
+  const error = (kind: AIError['kind'], text: string): Classified => ({ error: { kind, message: text, status, providerDetail } });
 
-  const keyRejected = (provider === 'gemini' && /api key not valid|API_KEY_INVALID/i.test(text)) || status === 401;
-  if (keyRejected || (status === 403 && !context.listing)) {
+  const keyRejected = status === 401 || (provider === 'gemini' && /api key not valid|API_KEY_INVALID/i.test(text)) || (status === 403 && KEY_REJECTED_TEXT.test(text));
+  if (keyRejected) {
     return error('badKey', `${label} rejected the API key. Check the key in the AI settings.`);
   }
   if (status === 429 || status === 402 || /credit balance|insufficient_quota|exceeded your current quota/i.test(text)) {
@@ -104,6 +133,9 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
   }
   if (context.listing) {
     return error('provider', `${label} did not list the models (${status}).`);
+  }
+  if (status === 403) {
+    return error('provider', `${label} refused the request (403). The key may lack a permission, or the region or billing of the account may be the problem: ${message}`.slice(0, 300));
   }
   if (status === 413) {
     return error('photosTooLarge', `${label} says the request is too large. Lower the photo compression in the AI settings or remove a photo.`);
@@ -115,7 +147,7 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
     if (context.photos && /image|photo|vision|multimodal|inline_data|mime/i.test(text)) {
       return error('photoRejected', 'This model may not support photos. You can retry with text only.');
     }
-    return { badRequest: message };
+    return { badRequest: message, providerDetail, status };
   }
   if (status >= 500) {
     return error('provider', `${label} had a problem (${status}). Try again later.`);
@@ -123,7 +155,8 @@ function classify(provider: AIProvider, result: HttpResult, context: { model: st
   return error('provider', `${label} answered with an error (${status}): ${message}`.slice(0, 300));
 }
 
-type GenerateResult = { ok: true; text: string | null } | { ok: false; error: AIError } | { ok: false; badRequest: string };
+type BadRequest = { ok: false; badRequest: string; providerDetail: string; status: number };
+type GenerateResult = { ok: true; text: string | null } | { ok: false; error: AIError } | BadRequest;
 
 async function generate(
   provider: AIProvider,
@@ -139,7 +172,15 @@ async function generate(
     return { ok: true, text: readReplyText(provider, value.body) };
   }
   const classified = classify(provider, value, { model: params.model, photos: params.photos.length > 0 });
-  return 'error' in classified ? { ok: false, error: classified.error } : { ok: false, badRequest: classified.badRequest };
+  return 'error' in classified ? { ok: false, error: classified.error } : { ok: false, ...classified };
+}
+
+/** The error for a 400 that stayed after the retry. The provider's own message is kept for the details. */
+function badRequestError(provider: AIProvider, bad: BadRequest, withPhotos: boolean): { ok: false; error: AIError } {
+  const extra = { status: bad.status, providerDetail: bad.providerDetail };
+  return withPhotos
+    ? fail('photoRejected', 'The request with photos was rejected. The model may not support photos, or something else was wrong: see the details. You can retry with text only.', extra)
+    : fail('provider', `${PROVIDER_LABELS[provider]} rejected the request: ${bad.badRequest}`.slice(0, 300), extra);
 }
 
 /** The size problem of the photos for a provider, or null. Runs before anything is sent. */
@@ -160,6 +201,9 @@ export function photoLimitProblem(provider: AIProvider, photos: AIPhoto[]): AIEr
 
 export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess>> {
   const { provider, apiKey, model, signal, refinement } = params;
+  if (!params.acknowledged) {
+    return fail('needsAcknowledgement', `Confirm in the AI settings that your text and photos may go to ${PROVIDER_LABELS[provider]}.`);
+  }
   const description = params.description.trim();
   const visionKnownMissing = getModelFlags(provider, model).vision === false;
   const photos = refinement || visionKnownMissing ? [] : params.photos;
@@ -171,6 +215,9 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
     }
   } else if (!description && photos.length === 0) {
     return fail('noInput', photosIgnored ? 'This model cannot read photos. Add a description.' : 'Add a description or a photo first.');
+  }
+  if (description.length > MAX_INPUT_CHARS || (refinement && refinement.instruction.trim().length > MAX_INPUT_CHARS)) {
+    return fail('inputTooLong', `Keep the text under ${MAX_INPUT_CHARS} characters.`);
   }
   const tooLarge = photoLimitProblem(provider, photos);
   if (tooLarge) {
@@ -184,9 +231,7 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
     result = await generate(provider, { apiKey, model, prompt, photos, jsonMode: false, signal });
   }
   if ('badRequest' in result) {
-    return photos.length > 0
-      ? fail('photoRejected', 'This model may not support photos. You can retry with text only.')
-      : fail('provider', `${PROVIDER_LABELS[provider]} rejected the request: ${result.badRequest}`.slice(0, 300));
+    return badRequestError(provider, result, photos.length > 0);
   }
   if (!result.ok) {
     return result;
@@ -201,7 +246,7 @@ export async function askAI(params: AskAIParams): Promise<AIOutcome<AskAISuccess
     return fail('empty', 'The AI found no food in your input.');
   }
   return fail('unparseable', text.trim() ? extracted.error : 'The AI sent an empty reply', {
-    rawReply: redact(text, apiKey),
+    rawReply: redact(text, apiKey).slice(0, MAX_RAW_REPLY_CHARS),
     details: extracted.details
   });
 }
@@ -218,7 +263,7 @@ export async function listModels(provider: AIProvider, apiKey: string, signal?: 
     }
     if (sent.value.status < 200 || sent.value.status >= 300) {
       const classified = classify(provider, sent.value, { model: '', photos: false, listing: true });
-      return 'error' in classified ? { ok: false, error: classified.error } : fail('provider', classified.badRequest);
+      return 'error' in classified ? { ok: false, error: classified.error } : badRequestError(provider, { ok: false, ...classified }, false);
     }
     const read = readModelList(provider, sent.value.body);
     models.push(...read.models);
@@ -239,12 +284,12 @@ export async function testKey(provider: AIProvider, apiKey: string, model: strin
   if (listed.ok) {
     return { ok: true, value: { via: 'list', models: listed.value } };
   }
-  if (listed.error.kind !== 'provider') {
+  if (listed.error.kind !== 'provider' || (listed.error.status !== 403 && listed.error.status !== 404)) {
     return listed;
   }
   const result = await generate(provider, { apiKey, model, prompt: 'Reply with the word OK.', photos: [], jsonMode: false, signal });
   if ('badRequest' in result) {
-    return fail('provider', `${PROVIDER_LABELS[provider]} rejected the request: ${result.badRequest}`.slice(0, 300));
+    return badRequestError(provider, result, false);
   }
   return result.ok ? { ok: true, value: { via: 'generate', models: [] } } : result;
 }

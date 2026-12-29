@@ -195,10 +195,11 @@ Besides the copy/paste flow, **AI import** can call an LLM directly. Add a key f
 
 **Privacy**
 
-- The device or browser calls the provider's API directly. The server is not involved: no key, prompt or photo is ever sent to it, and it needs no change.
-- Keys, the active provider, the model choice, the photo compression step and the acknowledgement live only on the device (key prefix `kcal.ai.`): Android SecureStore on Android, `localStorage` in the browser. They are never synced, are not part of the database, and "Disconnect" in Settings does not clear them. Only "Remove key" deletes a key.
+- The device or browser calls the provider's API directly. The server is not involved: no key, prompt or photo is ever sent to it. It only allows the browser to reach the three provider addresses (the `connect-src` rule in `SecurityHeadersMiddleware.cs`).
+- Keys, the active provider, the model choice, the photo compression step and the per-provider acknowledgement live only on the device (key prefix `kcal.ai.`): Android SecureStore on Android, `localStorage` in the browser. They are never synced, are not part of the database, and "Disconnect" in Settings does not clear them. Only "Remove key" deletes a key.
 - The browser storage is weaker than Android's secure storage (any script on the site can read it). The AI settings say so, and advise a scoped key with a spend limit that is used for this app only.
-- Prompts, replies and photos are kept in memory only and are dropped after the request. Photos are re-encoded to JPEG (this also handles HEIC) and sent as base64. Only the OS-level temporary file of the image pipeline can outlive that.
+- **Accepted risk (review finding F2):** on the web the key is stored in clear text in `localStorage` and persists across browser restarts. Any script running on the app's origin (XSS, a compromised dependency, a browser extension with page access) can read it. This is accepted because the web app must be able to set its own key and keep it after the browser is closed, and no client-side storage can prevent same-origin reads. It is limited by the strict CSP (`script-src 'self'`), by the warning in the AI settings, and by using a scoped key with a spend limit. Revoke the key at the provider if the device or site may be compromised.
+- Prompts, replies and photos are kept in memory only and are dropped after the request. Photos are re-encoded to JPEG (this also handles HEIC) and sent as base64. The picked image and the re-encoded copy in the app cache are deleted right after re-encoding (native only), and the JPEG re-encoding drops EXIF/GPS metadata.
 - The key is never logged and is removed from error messages and from the raw reply that is shown after an unparseable answer.
 
 **Behaviour**

@@ -22,7 +22,8 @@ export interface KeyValueStorage {
 /** SecureStore keys may only contain letters, digits, ".", "-" and "_". */
 export const STORAGE_PREFIX = 'kcal.ai.';
 
-const MAX_MASK_LENGTH = 24;
+/** Fixed, so the mask does not reveal the length of the key. */
+const KEY_MASK = '*'.repeat(16);
 
 export interface AISettingsSnapshot {
   provider: AIProvider;
@@ -31,15 +32,19 @@ export interface AISettingsSnapshot {
   model: string;
   modelIsOverride: boolean;
   compression: CompressionStep;
+  /** Whether the user agreed to send data to the active provider. */
   acknowledged: boolean;
 }
 
 export function createAISettings(storage: KeyValueStorage) {
   const keyOf = (provider: AIProvider) => `${STORAGE_PREFIX}key.${provider}`;
+  // Non-secret presence marker, so showing that a key exists never has to read the key itself
+  const hasKeyOf = (provider: AIProvider) => `${STORAGE_PREFIX}haskey.${provider}`;
   const modelKeyOf = (provider: AIProvider) => `${STORAGE_PREFIX}model.${provider}`;
   const PROVIDER_KEY = `${STORAGE_PREFIX}provider`;
   const COMPRESSION_KEY = `${STORAGE_PREFIX}compression`;
-  const ACK_KEY = `${STORAGE_PREFIX}ack`;
+  // Consent names one provider, so it is stored for that provider only
+  const ackKeyOf = (provider: AIProvider) => `${STORAGE_PREFIX}ack.${provider}`;
 
   const api = {
     async getActiveProvider(): Promise<AIProvider> {
@@ -55,18 +60,24 @@ export function createAISettings(storage: KeyValueStorage) {
       return storage.getItem(keyOf(provider));
     },
 
+    /** Whether a key is saved, without reading it. */
+    async hasApiKey(provider: AIProvider): Promise<boolean> {
+      return (await storage.getItem(hasKeyOf(provider))) === '1';
+    },
+
     async setApiKey(provider: AIProvider, apiKey: string): Promise<void> {
       await storage.setItem(keyOf(provider), apiKey.trim());
+      await storage.setItem(hasKeyOf(provider), '1');
     },
 
-    removeApiKey(provider: AIProvider): Promise<void> {
-      return storage.removeItem(keyOf(provider));
+    async removeApiKey(provider: AIProvider): Promise<void> {
+      await storage.removeItem(hasKeyOf(provider));
+      await storage.removeItem(keyOf(provider));
     },
 
-    /** The key as asterisks only, e.g. to show that one is saved. The key itself stays in storage. */
+    /** A fixed-length mask to show that a key is saved. The key itself is never read. */
     async getMaskedKey(provider: AIProvider): Promise<string | null> {
-      const apiKey = await api.getApiKey(provider);
-      return apiKey ? maskKey(apiKey) : null;
+      return (await api.hasApiKey(provider)) ? KEY_MASK : null;
     },
 
     async getModelOverride(provider: AIProvider): Promise<string | null> {
@@ -95,17 +106,17 @@ export function createAISettings(storage: KeyValueStorage) {
       return storage.setItem(COMPRESSION_KEY, step);
     },
 
-    async isAcknowledged(): Promise<boolean> {
-      return (await storage.getItem(ACK_KEY)) === '1';
+    async isAcknowledged(provider: AIProvider): Promise<boolean> {
+      return (await storage.getItem(ackKeyOf(provider))) === '1';
     },
 
-    setAcknowledged(): Promise<void> {
-      return storage.setItem(ACK_KEY, '1');
+    setAcknowledged(provider: AIProvider): Promise<void> {
+      return storage.setItem(ackKeyOf(provider), '1');
     },
 
     async getSnapshot(): Promise<AISettingsSnapshot> {
       const provider = await api.getActiveProvider();
-      const keys = await Promise.all(AI_PROVIDERS.map(async (other) => [other, Boolean(await api.getApiKey(other))] as const));
+      const keys = await Promise.all(AI_PROVIDERS.map(async (other) => [other, await api.hasApiKey(other)] as const));
       const override = await api.getModelOverride(provider);
       return {
         provider,
@@ -113,15 +124,11 @@ export function createAISettings(storage: KeyValueStorage) {
         model: override ?? DEFAULT_MODELS[provider],
         modelIsOverride: override !== null,
         compression: await api.getCompression(),
-        acknowledged: await api.isAcknowledged()
+        acknowledged: await api.isAcknowledged(provider)
       };
     }
   };
   return api;
-}
-
-export function maskKey(apiKey: string): string {
-  return '*'.repeat(Math.min(apiKey.length, MAX_MASK_LENGTH));
 }
 
 export type AISettings = ReturnType<typeof createAISettings>;
