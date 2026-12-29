@@ -227,7 +227,7 @@ test('a correction is sent with the current numbers and replaces the preview, an
   await expect(page.getByText('Item 2')).toBeVisible();
 
   await expect(page.getByRole('button', { name: 'Adjust' })).toBeDisabled();
-  await page.getByLabel('What should change?').fill('There was no banana and only half the yogurt');
+  await page.getByPlaceholder(/much less salmon/).fill('There was no banana and only half the yogurt');
   await page.getByRole('button', { name: 'Adjust' }).click();
 
   await expect(page.getByText('Item 2')).toHaveCount(0);
@@ -248,7 +248,7 @@ test('a failed correction keeps the preview and offers to copy the prompt instea
   await page.getByRole('button', { name: 'Ask AI' }).click();
   await expect(page.getByText('Item 2')).toBeVisible();
 
-  await page.getByLabel('What should change?').fill('less honey');
+  await page.getByPlaceholder(/much less salmon/).fill('less honey');
   await page.getByRole('button', { name: 'Adjust' }).click();
 
   await expect(page.getByText(/quota or rate limit/)).toBeVisible();
