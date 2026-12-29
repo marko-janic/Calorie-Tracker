@@ -30,9 +30,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
-          # The Gradle files only exist after the prebuild, so the cache key comes from the npm lock file.
-          cache-dependency-path: app/package-lock.json
+      # Caches Gradle itself, dependencies and compiled build scripts. Unlike the cache in setup-java,
+      # it does not need the Gradle files, which only exist after the prebuild.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # By default only main saves a cache, but this workflow mostly runs on other branches.
+          cache-read-only: false
       - name: Prebuild Android project
         working-directory: app
         run: |
