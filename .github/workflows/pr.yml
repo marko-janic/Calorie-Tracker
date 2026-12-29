@@ -1,13 +1,20 @@
-name: PR checks
+# All tests. They run on pull requests, again on main after a merge (a pull request can be behind main),
+# and before a release (called by release.yml).
+name: CI
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
+  workflow_call:
+
+# A new push to a pull request cancels its outdated run. Runs on main and for releases are not cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   server:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -17,7 +24,6 @@ jobs:
       - run: dotnet test server/Kcal.sln
 
   app:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     defaults:
       run:
