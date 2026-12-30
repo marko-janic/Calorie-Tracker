@@ -38,7 +38,7 @@ jobs:
     needs: [version, ci]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Use the tag as version
         run: echo "${{ needs.version.outputs.version }}" > VERSION
       - uses: actions/setup-node@v7
@@ -89,7 +89,7 @@ jobs:
     needs: [version, apk]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Use the tag as version
         run: echo "${{ needs.version.outputs.version }}" > VERSION
       - uses: actions/download-artifact@v8
