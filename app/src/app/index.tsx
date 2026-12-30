@@ -18,6 +18,7 @@ import { NutrientBar } from '../ui/NutrientBar';
 import { useSnackbar } from '../ui/SnackbarProvider';
 import { SyncBanner, SyncStatusLine } from '../ui/SyncStatus';
 import { useSyncEngine, useSyncSnapshot } from '../ui/SyncProvider';
+import { useUpdatePrompt } from '../ui/UpdateProvider';
 
 /** Day view (9.2): ?date=YYYY-MM-DD, default today. */
 export default function DayView() {
@@ -36,6 +37,7 @@ export default function DayView() {
   const [refreshing, setRefreshing] = useState(false);
   const [pickingDate, setPickingDate] = useState(false);
   const theme = useTheme();
+  useUpdatePrompt();
 
   useEffect(() => {
     if (snapshot.skippedDeletions > 0) {

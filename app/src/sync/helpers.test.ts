@@ -1,5 +1,5 @@
 import { parseServerUrl } from './serverUrl';
-import { INITIAL_SNAPSHOT, statusLine, skippedDeletionsText } from './status';
+import { INITIAL_SNAPSHOT, isAppUpdateRequired, statusLine, skippedDeletionsText } from './status';
 import { compareVersions, isUpdateAvailable, updateRequiredReason } from './versions';
 
 const health = { status: 'ok', serverId: 'id', serverVersion: '0.4.0', apiVersion: 2, minAppVersion: '0.3.0' };
@@ -47,6 +47,14 @@ describe('parseServerUrl', () => {
     expect(parseServerUrl('https://kcal.example.com/api', false).ok).toBe(false);
     expect(parseServerUrl('ftp://kcal.example.com', false).ok).toBe(false);
     expect(parseServerUrl('', false).ok).toBe(false);
+  });
+});
+
+describe('isAppUpdateRequired', () => {
+  it('is true only if the app is the older side', () => {
+    expect(isAppUpdateRequired({ state: 'updateRequired', reason: 'app' })).toBe(true);
+    expect(isAppUpdateRequired({ state: 'updateRequired', reason: 'server' })).toBe(false);
+    expect(isAppUpdateRequired({ state: 'idle' })).toBe(false);
   });
 });
 

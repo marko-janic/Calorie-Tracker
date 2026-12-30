@@ -1,10 +1,10 @@
 /**
- * AI settings storage on the web: localStorage. Weaker than Android's secure storage, because any
+ * Device-local storage on the web: localStorage. Weaker than Android's secure storage, because any
  * script on this origin can read it. The AI settings screen says so.
  */
-import type { KeyValueStorage } from './aiSettings';
+import type { KeyValueStorage } from './deviceStorage';
 
-export const aiStorage: KeyValueStorage = {
+export const deviceStorage: KeyValueStorage = {
   async getItem(key) {
     return localStorage.getItem(key);
   },

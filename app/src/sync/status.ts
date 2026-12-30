@@ -4,7 +4,7 @@ export type OfflineReason = 'timeout' | 'network' | 'localNetworkPermission';
 
 export type NeedsPairingReason = 'deviceRemoved' | 'serverChanged';
 
-/** Which side is older: the app (download an update) or the server (nothing to download). */
+/** Which side is older: the app (update it) or the server (nothing to download). */
 export type UpdateRequiredReason = 'app' | 'server';
 
 export type SyncStatus =
@@ -18,24 +18,25 @@ export type SyncStatus =
 
 export interface SyncSnapshot {
   status: SyncStatus;
-  /** The paired server, e.g. for the APK download link (9.7). */
-  serverUrl: string | null;
+  /** Whether a run has ended since the app started. Before that, the status says nothing about the server. */
+  hasRun: boolean;
   /** Local changes not pushed yet. */
   waiting: number;
   lastSyncAt: string | null;
   serverVersion: string | null;
-  updateAvailable: boolean;
+  /** The server is newer than this app, so reloading the page updates the web version. */
+  webReloadAvailable: boolean;
   /** Deletions rejected by the server in the latest run (6.5); shown once as a snackbar. */
   skippedDeletions: number;
 }
 
 export const INITIAL_SNAPSHOT: SyncSnapshot = {
   status: { state: 'disabled' },
-  serverUrl: null,
+  hasRun: false,
   waiting: 0,
   lastSyncAt: null,
   serverVersion: null,
-  updateAvailable: false,
+  webReloadAvailable: false,
   skippedDeletions: 0
 };
 
@@ -44,6 +45,11 @@ const OFFLINE_REASONS: Record<OfflineReason, string> = {
   network: 'Network or certificate error',
   localNetworkPermission: 'Local network permission missing'
 };
+
+/** Sync is paused because this app is too old, so updating it helps. False if the server is the older side. */
+export function isAppUpdateRequired(status: SyncStatus): boolean {
+  return status.state === 'updateRequired' && status.reason === 'app';
+}
 
 /** The small status line on the day view; null means no line. */
 export function statusLine(snapshot: SyncSnapshot, formatTime: (utc: string) => string): string | null {

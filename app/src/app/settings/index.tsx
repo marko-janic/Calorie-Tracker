@@ -7,11 +7,12 @@ import { Button, Dialog, List, Portal, Text } from 'react-native-paper';
 import { PROVIDER_LABELS } from '../../ai/constants';
 import { syncStateFromRows, syncStateQuery } from '../../db/syncStore';
 import { formatTimestamp } from '../../domain/time';
-import { offlineReasonText, statusLine, updateRequiredText } from '../../sync/status';
+import { isAppUpdateRequired, offlineReasonText, statusLine, updateRequiredText } from '../../sync/status';
 import { openAppSettings, syncPlatform } from '../../sync/platform';
 import { useDatabase } from '../../ui/DatabaseProvider';
 import { formatSyncTime } from '../../ui/SyncStatus';
 import { useSyncEngine, useSyncSnapshot } from '../../ui/SyncProvider';
+import { useRequiredUpdate, useUpdates } from '../../ui/UpdateProvider';
 import { useAISettings } from '../../ui/useAISettings';
 
 const IS_WEB = Platform.OS === 'web';
@@ -28,8 +29,6 @@ export default function SettingsScreen() {
 
   const paired = state.serverUrl !== null && state.deviceId !== null;
   const { status } = snapshot;
-  const apkUrl = `${IS_WEB ? '' : state.serverUrl ?? ''}/download/kcal.apk`;
-  const getUpdate = () => (IS_WEB ? window.location.reload() : void Linking.openURL(apkUrl));
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -107,20 +106,8 @@ export default function SettingsScreen() {
           <Text variant="bodyMedium" style={styles.text}>
             {updateRequiredText('server')}
           </Text>
-        ) : status.state === 'updateRequired' ? (
-          <Button mode="contained" onPress={getUpdate} style={styles.button}>
-            {IS_WEB ? 'Update required – Reload' : 'Update required – Download'}
-          </Button>
-        ) : snapshot.updateAvailable ? (
-          <Button mode="contained-tonal" onPress={getUpdate} style={styles.button}>
-            {IS_WEB ? 'New version – Reload' : `Update available (v${snapshot.serverVersion}) – Download`}
-          </Button>
         ) : null}
-        {IS_WEB ? (
-          <Button icon="android" onPress={() => void Linking.openURL(apkUrl)} style={styles.button}>
-            Get the Android app
-          </Button>
-        ) : null}
+        {IS_WEB ? <WebUpdateButtons /> : <AppUpdateButton />}
       </List.Section>
 
       <Portal>
@@ -145,6 +132,50 @@ export default function SettingsScreen() {
         </Dialog>
       </Portal>
     </ScrollView>
+  );
+}
+
+/** Reloading the page updates the web version. */
+function WebUpdateButtons() {
+  const { status, webReloadAvailable } = useSyncSnapshot();
+  const reload = () => window.location.reload();
+  return (
+    <>
+      {isAppUpdateRequired(status) ? (
+        <Button mode="contained" onPress={reload} style={styles.button}>
+          Update required – Reload
+        </Button>
+      ) : webReloadAvailable && status.state !== 'updateRequired' ? (
+        <Button mode="contained-tonal" onPress={reload} style={styles.button}>
+          New version – Reload
+        </Button>
+      ) : null}
+      <Button icon="android" onPress={() => void Linking.openURL('/download/kcal.apk')} style={styles.button}>
+        Get the Android app
+      </Button>
+    </>
+  );
+}
+
+/** Opens the update dialog. It stays here after "Later". */
+function AppUpdateButton() {
+  const { status } = useSyncSnapshot();
+  const { update, openDialog } = useUpdates();
+  const { checking, start } = useRequiredUpdate();
+  if (isAppUpdateRequired(status) && start) {
+    return (
+      <Button mode="contained" loading={checking} disabled={checking} onPress={() => void start()} style={styles.button}>
+        Update required
+      </Button>
+    );
+  }
+  if (update.state === 'none') {
+    return null;
+  }
+  return (
+    <Button mode="contained-tonal" onPress={openDialog} style={styles.button}>
+      {`Update available (v${update.release.version})`}
+    </Button>
   );
 }
 

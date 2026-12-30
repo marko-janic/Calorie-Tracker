@@ -16,6 +16,7 @@ A single-user food diary for energy (kcal), protein, carbohydrates, fat and fibr
 4. Non-interference with Home Assistant and wg-easy
 5. CI/CD secrets and the signing key
 6. AI import with your own API key
+7. In-app updates
 
 ---
 
@@ -40,7 +41,7 @@ git tag v0.4.0
 git push origin v0.4.0
 ```
 
-`VERSION` in the repo is only what local builds and the PR test APK use; the release workflow overwrites it with the tag before building, so there is no need to keep it in step.
+`VERSION` in the repo is only what local builds and the PR test APK use; the release workflow overwrites it with the tag before building, so there is no need to keep it in step. Installed Android apps offer the new version by themselves, see "In-app updates".
 
 ### Visual baselines
 
@@ -87,7 +88,7 @@ The Playwright container image (`mcr.microsoft.com/playwright:v<version>-noble`)
 7. **First pairing code:** `docker compose exec kcal-server kcal pair`. The server also logs a fresh code at startup while no device is paired.
 8. **PC:** open `https://ui.kcal.example.com` and pair with the code (device name e.g. "PC browser").
 9. **Phone**, on home Wi-Fi or with WireGuard on:
-   1. Open `https://kcal.example.com/download/kcal.apk` and install the app. Allow "Install unknown apps" for the browser once.
+   1. Open `https://kcal.example.com/download/kcal.apk` and install the app. Allow "Install unknown apps" for the browser once. The APK needs a 64-bit (arm64) phone.
    2. Go to Settings → Connect and enter `https://kcal.example.com`. Allow the local network permission if Android asks for it.
    3. Pair with a code from the web UI (Settings → Devices → "Pair a new device").
 10. **DNS rebind check** on a device on home Wi-Fi: `nslookup kcal.example.com` must return the VM's IP.
@@ -151,7 +152,7 @@ Check after changes: Home Assistant and wg-easy keep working, and `docker ps` sh
 Workflows (GitHub-hosted runners):
 - `.github/workflows/pr.yml` ("CI"; pull requests to `main`, pushes to `main`, and before a release): server tests, app typecheck, lint and tests, visual tests.
 - `.github/workflows/pr-apk.yml` (on request, started by hand): a debug-signed test APK, linked in the run summary. See "Test APK from a pull request" below.
-- `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): all CI checks must pass first; the tag becomes the version → signed APK → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
+- `.github/workflows/release.yml` (push of a tag `vX.Y.Z`): all CI checks must pass first; the tag becomes the version → signed APK (arm64 only) → server and Caddy images (amd64, arm64) on GHCR, tagged `v<version>` and `latest` → GitHub Release with the APK.
 
 Repository secrets:
 
@@ -214,3 +215,35 @@ Besides the copy/paste flow, **AI import** can call an LLM directly. Add a key f
 **Maintenance:** default models, which models are known to read photos or support structured output, the provider size limits, the photo limit and the timeout are in `app/src/ai/constants.ts`. Check them against the providers' docs from time to time.
 
 **Shipping:** the feature adds the native modules `expo-image-picker` and `expo-image-manipulator` (plus the picker config plugin and its permission strings), so it needs a new APK. The in-app update flow installs it as usual; the web build only needs a redeploy. The visual baselines of the AI import screen change (the hint), so run "Update visual baselines" for the PR.
+
+---
+
+## 7. In-app updates
+
+**Android** asks GitHub for the latest release of this repository when the app starts or returns to the foreground, at most every 6 hours after a successful check. It works without a server. A failed check stays silent and is repeated at the next opening.
+
+- If the release is newer than the installed app, the day view shows a popup with the version and the download size. Nothing is downloaded before "Update" is tapped.
+- **Update** downloads the APK into the app's cache and opens Android's install screen. The first time, Android asks to allow Kcal to install apps. Entries, settings, AI keys and the pairing stay, and the database is upgraded when the new version starts.
+- **Later** silences the popup for that version. The update stays available in Settings → About.
+- Used, incomplete and outdated downloads are deleted at the next start. A complete one is kept until it is installed.
+- A release counts only if its tag is `vX.Y.Z` and it contains `kcal-X.Y.Z.apk`. Drafts and pre-releases are never offered.
+- The APK is built for arm64 only. 32-bit phones are not supported.
+- "Kcal PR" and development builds never offer updates, because a release APK cannot replace them.
+- Versions without this feature (0.3.0 and older) need one more manual update from `/download/kcal.apk`.
+
+**Web:** reloading the page is enough. The web version never contacts GitHub. **iPhone:** prepared, but off until `IOS_UPDATE_LINK` in `app/src/update/platform.native.ts` is set; the popup then opens that link.
+
+The server updates itself separately (see "Operations"). It still serves the APK for first installs.
+
+### When to raise the compatibility numbers
+
+App and server don't need the same version. Sync pauses only if one of these two numbers says so, and every raise makes users update before they can sync again. Local use always continues, and waiting changes are sent after the update.
+
+| Number | Where | Raise it when |
+|---|---|---|
+| Minimum app version | `MinAppVersion` in `server/Kcal.Server/ServerInfo.cs` | a server change breaks older apps, but the new app still works with the same API version. Set it to the first app version that works. Older apps show "Update required". |
+| API version | `ApiVersion` in `server/Kcal.Server/ServerInfo.cs` **and** `SUPPORTED_API_VERSION` in `app/src/sync/versions.ts` | the sync API changes so that old and new don't understand each other in either direction. Always raise both together. The older side is told to update: the app shows "Update required", or says that the server is older. |
+
+Raise neither for changes that both sides tolerate, such as a new optional field, a new screen or a bug fix.
+
+During a release the server image is published a few minutes before the GitHub Release. If a number was raised, "Update required" can say in that time that the new version is not available yet.

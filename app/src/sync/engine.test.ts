@@ -219,6 +219,15 @@ describe('SyncEngine', () => {
     expect(engine.getSnapshot().waiting).toBe(1);
   });
 
+  it('says when the first run has ended, so that its status can be trusted', async () => {
+    const { engine } = setup();
+    expect(engine.getSnapshot().hasRun).toBe(false);
+    await engine.requestSync();
+    expect(engine.getSnapshot().hasRun).toBe(true);
+    await engine.disconnect();
+    expect(engine.getSnapshot().hasRun).toBe(true);
+  });
+
   it('pairs with a normalized code and uploads all local data to a new server', async () => {
     const { engine, store, server } = setup();
     store.entries.set('a', entry('a', { version: 4, dirty: false }));
@@ -377,7 +386,7 @@ describe('SyncEngine', () => {
     await engine.requestSync();
 
     expect(engine.getSnapshot().status).toEqual({ state: 'updateRequired', reason: 'app' });
-    expect(engine.getSnapshot().updateAvailable).toBe(true);
+    expect(engine.getSnapshot().webReloadAvailable).toBe(true);
     expect(server.calls).toEqual(['health']);
   });
 
