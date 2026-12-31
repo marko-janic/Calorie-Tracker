@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
-import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Banner, Text, TouchableRipple } from 'react-native-paper';
 
 import { formatTimeOfDay } from '../domain/time';
-import { needsPairingText, offlineReasonText, statusLine, updateRequiredText } from '../sync/status';
+import { isAppUpdateRequired, needsPairingText, offlineReasonText, statusLine, updateRequiredText } from '../sync/status';
 import { useSyncSnapshot } from './SyncProvider';
+import { useRequiredUpdate } from './UpdateProvider';
 
 /** Local time of a UTC timestamp, e.g. "10:42". */
 export function formatSyncTime(utc: string): string {
@@ -39,7 +40,8 @@ export function SyncStatusLine() {
 
 /** Prominent banners for "pair again" and "update required" (6.6, 9.7). */
 export function SyncBanner() {
-  const { status, serverUrl } = useSyncSnapshot();
+  const { status } = useSyncSnapshot();
+  const requiredUpdate = useRequiredUpdate();
   if (status.state === 'needsPairing') {
     return (
       <Banner visible actions={[{ label: 'Pair again', onPress: () => router.push('/settings/connect') }]}>
@@ -47,23 +49,23 @@ export function SyncBanner() {
       </Banner>
     );
   }
-  if (status.state === 'updateRequired') {
-    if (status.reason === 'server') {
-      // The server is the older side, so there is nothing to download
-      return <Banner visible>{updateRequiredText('server')}</Banner>;
-    }
+  if (isAppUpdateRequired(status)) {
+    const { checking, start } = requiredUpdate;
+    const actions =
+      Platform.OS === 'web'
+        ? [{ label: 'Reload', onPress: () => window.location.reload() }]
+        : start
+          ? [{ label: checking ? 'Checking…' : 'Update', disabled: checking, onPress: () => void start() }]
+          : [];
     return (
-      <Banner
-        visible
-        actions={[
-          Platform.OS === 'web'
-            ? { label: 'Reload', onPress: () => window.location.reload() }
-            : { label: 'Download', onPress: () => void Linking.openURL(`${serverUrl ?? ''}/download/kcal.apk`) }
-        ]}
-      >
+      <Banner visible actions={actions}>
         Update required to sync. Local use continues.
       </Banner>
     );
+  }
+  if (status.state === 'updateRequired') {
+    // The server is the older side, so there is nothing to download
+    return <Banner visible>{updateRequiredText('server')}</Banner>;
   }
   return null;
 }

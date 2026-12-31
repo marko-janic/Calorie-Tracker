@@ -1,9 +1,10 @@
 /**
  * @jest-environment node
  */
-import { createAISettings, DEFAULT_AI_SETTINGS, KeyValueStorage, STORAGE_PREFIX } from './aiSettings';
-import { aiStorage as nativeStorage } from './aiStorage.native';
-import { aiStorage as webStorage } from './aiStorage.web';
+import type { KeyValueStorage } from '../storage/deviceStorage';
+import { deviceStorage as nativeStorage } from '../storage/deviceStorage.native';
+import { deviceStorage as webStorage } from '../storage/deviceStorage.web';
+import { createAISettings, DEFAULT_AI_SETTINGS, STORAGE_PREFIX } from './aiSettings';
 import { DEFAULT_MODELS } from './constants';
 import { apiKeyProblem } from './keyFormat';
 

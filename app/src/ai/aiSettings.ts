@@ -1,3 +1,4 @@
+import type { KeyValueStorage } from '../storage/deviceStorage';
 import {
   AI_PROVIDERS,
   AIProvider,
@@ -7,17 +8,6 @@ import {
   DEFAULT_MODELS,
   DEFAULT_PROVIDER
 } from './constants';
-
-/**
- * Device-local AI settings. Keys and preferences share one storage backend (SecureStore on Android,
- * localStorage on the web). Nothing here touches the database, so nothing syncs, and disconnecting
- * from the sync server does not clear it. Only removeApiKey removes a key.
- */
-export interface KeyValueStorage {
-  getItem(key: string): Promise<string | null>;
-  setItem(key: string, value: string): Promise<void>;
-  removeItem(key: string): Promise<void>;
-}
 
 /** SecureStore keys may only contain letters, digits, ".", "-" and "_". */
 export const STORAGE_PREFIX = 'kcal.ai.';
@@ -46,6 +36,11 @@ export const DEFAULT_AI_SETTINGS: AISettingsSnapshot = {
   acknowledged: false
 };
 
+/**
+ * Device-local AI settings. Keys and preferences share one storage backend (SecureStore on Android,
+ * localStorage on the web). Nothing here touches the database, so nothing syncs, and disconnecting
+ * from the sync server does not clear it. Only removeApiKey removes a key.
+ */
 export function createAISettings(storage: KeyValueStorage) {
   const keyOf = (provider: AIProvider) => `${STORAGE_PREFIX}key.${provider}`;
   // Non-secret presence marker, so showing that a key exists never has to read the key itself

@@ -32,7 +32,7 @@ export function updateRequiredReason(health: HealthResponse, appVersion: string)
   return null;
 }
 
-/** A newer server version means a newer app is available (the APK is bundled with the server). */
+/** A newer server also serves a newer web version, so reloading the page updates it. Android asks GitHub instead. */
 export function isUpdateAvailable(health: HealthResponse, appVersion: string): boolean {
   return compareVersions(health.serverVersion, appVersion) > 0;
 }

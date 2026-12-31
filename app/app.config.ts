@@ -31,7 +31,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     permissions: [
       'android.permission.INTERNET',
       'android.permission.ACCESS_NETWORK_STATE',
-      'android.permission.ACCESS_LOCAL_NETWORK'
+      'android.permission.ACCESS_LOCAL_NETWORK',
+      // Lets the in-app update open Android's installer. Pull request builds don't update themselves.
+      ...(isPullRequestBuild() ? [] : ['android.permission.REQUEST_INSTALL_PACKAGES'])
     ]
   },
   web: {

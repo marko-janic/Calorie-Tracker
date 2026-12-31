@@ -45,7 +45,8 @@ export function startSyncTriggers(engine: Triggerable): () => void {
   };
 }
 
-function onForeground(listener: () => void): () => void {
+/** Calls the listener when the app (or the browser tab) returns to the foreground. */
+export function onForeground(listener: () => void): () => void {
   if (Platform.OS === 'web') {
     const handler = () => {
       if (document.visibilityState === 'visible') {

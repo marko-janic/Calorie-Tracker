@@ -207,7 +207,7 @@ export class SyncEngine {
     await this.store.clearSyncState();
     await this.deviceKey.deleteKey();
     this.token = null;
-    this.update({ ...INITIAL_SNAPSHOT, waiting: await this.store.countDirty() });
+    this.update({ ...INITIAL_SNAPSHOT, hasRun: true, waiting: await this.store.countDirty() });
   }
 
   // Devices (7.5)
@@ -236,11 +236,11 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     const state = await this.store.getSyncState();
     if (!isPaired(state)) {
-      this.update({ status: { state: 'disabled' }, serverUrl: null, waiting: await this.store.countDirty() });
+      await this.finish({ state: 'disabled' });
       return;
     }
 
-    this.update({ status: { state: 'syncing' }, serverUrl: state.serverUrl });
+    this.update({ status: { state: 'syncing' } });
     const api = this.createApi(state.serverUrl);
     try {
       const health = await api.health();
@@ -251,7 +251,7 @@ export class SyncEngine {
       }
       this.update({
         serverVersion: health.serverVersion,
-        updateAvailable: isUpdateAvailable(health, this.platform.appVersion)
+        webReloadAvailable: isUpdateAvailable(health, this.platform.appVersion)
       });
       const reason = updateRequiredReason(health, this.platform.appVersion);
       if (reason) {
@@ -412,7 +412,7 @@ export class SyncEngine {
   }
 
   private async finish(status: SyncStatus): Promise<void> {
-    this.update({ status, waiting: await this.store.countDirty() });
+    this.update({ status, hasRun: true, waiting: await this.store.countDirty() });
   }
 
   private async refreshWaiting(): Promise<void> {
